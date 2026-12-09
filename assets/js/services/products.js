@@ -1,0 +1,700 @@
+/**
+ * Spark-compatible, Rules-authorized Firestore access for products.
+ * Private Drive file IDs are kept in productPrivateFiles and are never
+ * returned by the public product read methods in this service.
+ */
+
+import {
+  collection,
+  doc,
+  documentId,
+  getDoc,
+  getDocs,
+  getCountFromServer,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  startAfter,
+  where
+} from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+
+import { auth, db } from "../core/firebase.js";
+
+const PRODUCTS = "products";
+const SLUGS = "productSlugs";
+const PRIVATE_FILES = "productPrivateFiles";
+const PUBLIC_PRODUCTS = "publicProducts";
+const PRODUCT_STATUSES = new Set(["Published", "Draft", "Scheduled", "Inactive"]);
+const PRODUCT_SORT_FIELDS = new Set(["updatedAt", "name", "sellingPrice"]);
+const AGE_GROUPS = new Set(["2-3", "3-4", "4-5"]);
+const RULES_HTTPS_IMAGE_URL = /^https:\/\/[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?([/?#][A-Za-z0-9._~!$&()*+,;=:@%/?#-]*)?$/;
+const PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 100;
+const PRODUCT_INPUT_FIELDS = new Set([
+  "name",
+  "nameHi",
+  "slug",
+  "description",
+  "descriptionHi",
+  "mainImage",
+  "previewImageUrls",
+  "sellingPrice",
+  "pageCount",
+  "fileFormat",
+  "categoryIds",
+  "ageGroups"
+]);
+
+function currentAdminUid() {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error("An authenticated admin session is required.");
+  return uid;
+}
+
+function validateProductId(productId) {
+  if (typeof productId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(productId)) {
+    throw new Error("A valid product ID is required.");
+  }
+  return productId;
+}
+
+function validateSlug(slug) {
+  if (
+    typeof slug !== "string" ||
+    slug.length < 3 ||
+    slug.length > 120 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
+  ) {
+    throw new Error("Slug must be 3–120 lowercase letters, numbers, or hyphen-separated words.");
+  }
+  return slug;
+}
+
+function validateHttpsUrl(value, label, allowEmpty = false) {
+  if (allowEmpty && value === "") return "";
+  if (typeof value !== "string" || value.length > 2048) {
+    throw new Error(`${label} must be an HTTPS URL.`);
+  }
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${label} must be an HTTPS URL.`);
+  }
+  if (url.protocol !== "https:") throw new Error(`${label} must use HTTPS.`);
+  const normalized = url.href;
+  if (!RULES_HTTPS_IMAGE_URL.test(normalized)) {
+    throw new Error(`${label} must use a URL format accepted by Firestore Rules.`);
+  }
+  return normalized;
+}
+
+function isRulesWhitespaceOnly(value) {
+  return /^[\s\p{Z}\u0085\uFEFF]*$/u.test(value);
+}
+
+function validateStringList(value, label, maximum, itemMaximum) {
+  if (!Array.isArray(value) || value.length > maximum) {
+    throw new Error(`${label} must be a list with no more than ${maximum} items.`);
+  }
+  const normalized = value.map((item) => {
+    if (typeof item !== "string" || !item.trim() || item.trim().length > itemMaximum || item.includes("/")
+      || /^[\s\p{Z}\u0085\uFEFF]|[\s\p{Z}\u0085\uFEFF]$/u.test(item)) {
+      throw new Error(`${label} contains an invalid value.`);
+    }
+    return item.trim();
+  });
+  if (new Set(normalized).size !== normalized.length) {
+    throw new Error(`${label} cannot contain duplicates.`);
+  }
+  return normalized;
+}
+
+function validateCanonicalStringList(value, label, maximum, itemMaximum) {
+  const normalized = validateStringList(value, label, maximum, itemMaximum);
+  if (normalized.some((item, index) => item !== value[index])) {
+    throw new Error(`${label} must already use its canonical normalized values.`);
+  }
+  return normalized;
+}
+
+function normalizeProductInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Product data is required.");
+  }
+  if (Object.keys(input).some((key) => !PRODUCT_INPUT_FIELDS.has(key))) {
+    throw new Error("Product data contains unsupported fields.");
+  }
+
+  const textFields = [
+    ["name", 120, true],
+    ["nameHi", 120, false],
+    ["description", 5000, true],
+    ["descriptionHi", 5000, false]
+  ];
+  const normalized = {};
+  for (const [field, maximum, required] of textFields) {
+    const value = input[field] ?? "";
+    if (
+      typeof value !== "string" ||
+      (required && isRulesWhitespaceOnly(value)) ||
+      value.trim().length > maximum
+    ) {
+      throw new Error(`${field} ${required ? "is required and " : ""}must be no more than ${maximum} characters.`);
+    }
+    normalized[field] = value.trim();
+  }
+
+  normalized.slug = validateSlug(input.slug);
+  normalized.mainImage = validateHttpsUrl(input.mainImage, "Main image", true);
+
+  if (!Array.isArray(input.previewImageUrls) || input.previewImageUrls.length > 5) {
+    throw new Error("Preview images must be a list with no more than five URLs.");
+  }
+  normalized.previewImageUrls = input.previewImageUrls.map((url, index) =>
+    validateHttpsUrl(url, `Preview image ${index + 1}`)
+  );
+  if (new Set(normalized.previewImageUrls).size !== normalized.previewImageUrls.length) {
+    throw new Error("Preview image URLs cannot contain duplicates.");
+  }
+
+  if (typeof input.sellingPrice !== "number" || !Number.isFinite(input.sellingPrice) || input.sellingPrice < 0) {
+    throw new Error("Selling price must be a finite, nonnegative number in INR.");
+  }
+  normalized.sellingPrice = input.sellingPrice;
+
+  if (!Number.isSafeInteger(input.pageCount) || input.pageCount < 1) {
+    throw new Error("Page count must be a positive integer.");
+  }
+  normalized.pageCount = input.pageCount;
+
+  if (input.fileFormat !== "PDF") throw new Error("File format must be PDF.");
+  normalized.fileFormat = "PDF";
+
+  normalized.categoryIds = validateStringList(input.categoryIds, "Category IDs", 10, 150);
+  normalized.ageGroups = validateStringList(input.ageGroups, "Age groups", 3, 10);
+  if (normalized.ageGroups.some((ageGroup) => !AGE_GROUPS.has(ageGroup))) {
+    throw new Error("Age groups must use the supported values: 2-3, 3-4, or 4-5.");
+  }
+
+  return normalized;
+}
+
+function productRef(productId) {
+  return doc(db, PRODUCTS, validateProductId(productId));
+}
+
+function slugRef(slug) {
+  return doc(db, SLUGS, validateSlug(slug));
+}
+
+function formatProduct(snapshot) {
+  return { productId: snapshot.id, ...snapshot.data() };
+}
+
+function isFirestoreTimestamp(value) {
+  return value instanceof Date || typeof value?.toDate === "function";
+}
+
+/** Build the strict public catalog shape; never copy canonical fields wholesale. */
+export function toPublicProductProjection(productId, product, { allowServerTimestamp = false } = {}) {
+  validateProductId(productId);
+  if (!product || typeof product !== "object" || Array.isArray(product)) {
+    throw new Error("Product data is required for its public projection.");
+  }
+  if (typeof product.name !== "string" || isRulesWhitespaceOnly(product.name) || product.name.length > 120) {
+    throw new Error("Public product name is invalid.");
+  }
+  if (Object.hasOwn(product, "nameHi") && (typeof product.nameHi !== "string" || product.nameHi.length > 120)) {
+    throw new Error("Public Hindi product name is invalid.");
+  }
+  if (typeof product.description !== "string" || isRulesWhitespaceOnly(product.description) || product.description.length > 5000) {
+    throw new Error("Public product description is invalid.");
+  }
+  if (typeof product.descriptionHi !== "string" || product.descriptionHi.length > 5000) {
+    throw new Error("Public Hindi product description is invalid.");
+  }
+
+  const slug = validateSlug(product.slug);
+  if (typeof product.mainImage !== "string" || product.mainImage.length > 2048) {
+    throw new Error("Public product main image is invalid.");
+  }
+  if (product.mainImage) {
+    if (validateHttpsUrl(product.mainImage, "Main image") !== product.mainImage) {
+      throw new Error("Public product main image must already be normalized.");
+    }
+  }
+  if (!Array.isArray(product.previewImageUrls) || product.previewImageUrls.length > 5) {
+    throw new Error("Public product preview images are invalid.");
+  }
+  product.previewImageUrls.forEach((url, index) => {
+    if (validateHttpsUrl(url, `Preview image ${index + 1}`) !== url) {
+      throw new Error("Public product preview images must already be normalized.");
+    }
+  });
+  const previewImageUrls = [...product.previewImageUrls];
+  if (new Set(previewImageUrls).size !== previewImageUrls.length) {
+    throw new Error("Public product preview images cannot contain duplicates.");
+  }
+  if (typeof product.sellingPrice !== "number" || !Number.isFinite(product.sellingPrice)
+    || product.sellingPrice < 0 || product.sellingPrice > 10000000) {
+    throw new Error("Public product price is invalid.");
+  }
+  if (!Number.isSafeInteger(product.pageCount) || product.pageCount < 1 || product.pageCount > 10000) {
+    throw new Error("Public product page count is invalid.");
+  }
+  if (product.fileFormat !== "PDF") throw new Error("Public product file format is invalid.");
+
+  const categoryIds = validateCanonicalStringList(product.categoryIds, "Category IDs", 10, 150);
+  if (!categoryIds.length) throw new Error("Public products require at least one category.");
+  const ageGroups = validateCanonicalStringList(product.ageGroups, "Age groups", 3, 10);
+  if (!ageGroups.length || ageGroups.some((ageGroup) => !AGE_GROUPS.has(ageGroup))) {
+    throw new Error("Public product age groups are invalid.");
+  }
+  const publishedAt = product.publishedAt;
+  if ((!allowServerTimestamp && !isFirestoreTimestamp(publishedAt))
+    || (allowServerTimestamp && (!publishedAt || typeof publishedAt !== "object"))) {
+    throw new Error("Public product publication time is invalid.");
+  }
+
+  const projection = {
+    productId,
+    name: product.name,
+    slug,
+    description: product.description,
+    descriptionHi: product.descriptionHi,
+    sellingPrice: product.sellingPrice,
+    mainImage: product.mainImage,
+    previewImageUrls,
+    pageCount: product.pageCount,
+    fileFormat: product.fileFormat,
+    categoryIds,
+    ageGroups,
+    publishedAt
+  };
+  if (Object.hasOwn(product, "nameHi")) projection.nameHi = product.nameHi;
+  return projection;
+}
+
+function publicProjectionMatches(current, expected) {
+  if (current === expected) return true;
+  if (current && typeof current.isEqual === "function") return current.isEqual(expected);
+  if (Array.isArray(expected)) {
+    return Array.isArray(current) && current.length === expected.length
+      && expected.every((value, index) => publicProjectionMatches(current[index], value));
+  }
+  if (expected && typeof expected === "object") {
+    if (!current || typeof current !== "object" || Array.isArray(current)) return false;
+    const keys = Object.keys(expected);
+    return Object.keys(current).length === keys.length
+      && keys.every((key) => Object.hasOwn(current, key)
+        && publicProjectionMatches(current[key], expected[key]));
+  }
+  return false;
+}
+
+function validatePageSize(pageSize) {
+  const size = pageSize ?? PAGE_SIZE;
+  if (!Number.isInteger(size) || size < 1 || size > MAX_PAGE_SIZE) {
+    throw new Error(`Page size must be between 1 and ${MAX_PAGE_SIZE}.`);
+  }
+  return size;
+}
+
+/** Read an admin product page using bounded Firestore queries and snapshot cursors. */
+export async function getProductsPage({
+  status = "All",
+  pageSize,
+  cursor = null,
+  searchTerm = "",
+  sortBy = "updatedAt",
+  sortDirection = "desc"
+} = {}) {
+  const size = validatePageSize(pageSize);
+  if (status !== "All" && status !== "Deleted" && !PRODUCT_STATUSES.has(status)) {
+    throw new Error("Unsupported product status filter.");
+  }
+  if (!PRODUCT_SORT_FIELDS.has(sortBy)) throw new Error("Unsupported product sort field.");
+  if (sortDirection !== "asc" && sortDirection !== "desc") throw new Error("Unsupported product sort direction.");
+  if (cursor && cursor.ref?.parent?.path !== PRODUCTS) {
+    throw new Error("Product pagination cursor is invalid.");
+  }
+
+  const normalizedSearch = typeof searchTerm === "string" ? searchTerm.trim() : "";
+  if (normalizedSearch.length > 120) throw new Error("Product search must be 120 characters or fewer.");
+  const hasSearch = normalizedSearch.length > 0;
+  const constraints = [];
+  if (status === "Deleted") {
+    constraints.push(where("deletedAt", ">", null));
+    if (hasSearch) {
+      constraints.push(where("name", ">=", normalizedSearch));
+      constraints.push(where("name", "<=", `${normalizedSearch}\uf8ff`));
+      constraints.push(orderBy("name", "asc"));
+      constraints.push(orderBy("deletedAt", "desc"));
+      constraints.push(orderBy(documentId(), "desc"));
+    } else {
+      constraints.push(orderBy("deletedAt", "desc"));
+      constraints.push(orderBy(documentId(), "desc"));
+    }
+  } else {
+    constraints.push(where("deletedAt", "==", null));
+    if (status !== "All") constraints.push(where("status", "==", status));
+    if (hasSearch) {
+      constraints.push(where("name", ">=", normalizedSearch));
+      constraints.push(where("name", "<=", `${normalizedSearch}\uf8ff`));
+      constraints.push(orderBy("name", "asc"));
+      constraints.push(orderBy(documentId(), "asc"));
+    } else {
+      constraints.push(orderBy(sortBy, sortDirection));
+      constraints.push(orderBy(documentId(), sortDirection));
+    }
+  }
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(size + 1));
+
+  const snapshot = await getDocs(query(collection(db, PRODUCTS), ...constraints));
+  const pageDocs = snapshot.docs.slice(0, size);
+  return {
+    products: pageDocs.map(formatProduct),
+    hasMore: snapshot.docs.length > size,
+    nextCursor: snapshot.docs.length > size ? pageDocs[pageDocs.length - 1] : null
+  };
+}
+
+/** Read summary counts with Firestore aggregation queries rather than downloading documents. */
+export async function getProductSummaryCounts() {
+  const products = collection(db, PRODUCTS);
+  const deleted = query(products, where("deletedAt", ">", null));
+  const count = async (source) => (await getCountFromServer(source)).data().count;
+  const statuses = ["Published", "Draft", "Scheduled", "Inactive"];
+
+  const [allCount, deletedCount, ...statusCounts] = await Promise.all([
+    count(products),
+    count(deleted),
+    ...statuses.flatMap((status) => [
+      count(query(products, where("status", "==", status))),
+      count(query(products, where("status", "==", status), where("deletedAt", ">", null)))
+    ])
+  ]);
+
+  const counts = { total: Math.max(0, allCount - deletedCount), deleted: deletedCount };
+  statuses.forEach((status, index) => {
+    counts[status.toLowerCase()] = Math.max(0, statusCounts[index * 2] - statusCounts[index * 2 + 1]);
+  });
+  return counts;
+}
+
+/** Read a product document only; private Drive metadata is never included. */
+export async function getProduct(productId) {
+  const snapshot = await getDoc(productRef(productId));
+  return snapshot.exists() ? formatProduct(snapshot) : null;
+}
+
+/** Resolve an admin-visible product by its unique registry slug. */
+export async function getProductBySlug(slug) {
+  const registry = await getDoc(slugRef(slug));
+  if (!registry.exists()) return null;
+  const product = await getProduct(registry.data().productId);
+  return product?.slug === slug ? product : null;
+}
+
+/** Create a Draft product and its unique slug registry entry atomically. */
+export async function createProduct(input) {
+  const uid = currentAdminUid();
+  const fields = normalizeProductInput(input);
+
+  const newProductRef = doc(collection(db, PRODUCTS));
+  const newSlugRef = slugRef(fields.slug);
+  const data = {
+    ...fields,
+    status: "Draft",
+    scheduledPublishAt: null,
+    publishedAt: null,
+    publishedBy: null,
+    deletedAt: null,
+    deletedBy: null,
+    createdAt: serverTimestamp(),
+    createdBy: uid,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+    schemaVersion: 1,
+    couponRestrictionCount: 0,
+    couponRestrictionMutation: null
+  };
+
+  await runTransaction(db, async (transaction) => {
+    const productSnapshot = await transaction.get(newProductRef);
+    const registry = await transaction.get(newSlugRef);
+    if (productSnapshot.exists()) throw new Error("The generated product ID is already in use.");
+    if (registry.exists()) throw new Error("That product slug is already in use.");
+
+    transaction.set(newProductRef, data);
+    transaction.set(newSlugRef, {
+      productId: newProductRef.id,
+      createdAt: serverTimestamp(),
+      createdBy: uid
+    });
+  });
+
+  return newProductRef.id;
+}
+
+/** Update editable catalog fields; slug changes atomically replace registry ownership. */
+export async function updateProduct(productId, input) {
+  const uid = currentAdminUid();
+  const normalizedId = validateProductId(productId);
+  const fields = normalizeProductInput(input);
+  const targetRef = productRef(normalizedId);
+  const updatedSlugRef = slugRef(fields.slug);
+
+  await runTransaction(db, async (transaction) => {
+    const currentSnapshot = await transaction.get(targetRef);
+    if (!currentSnapshot.exists()) throw new Error("Product not found.");
+
+    const current = currentSnapshot.data();
+    if (current.deletedAt != null) throw new Error("Restore the product before editing it.");
+    if (current.couponRestrictionCount > 0 && current.status !== "Published") {
+      throw new Error("This product is assigned to one or more coupons and must remain Published until those coupon selections are removed.");
+    }
+    if (current.status === "Published" && (!fields.categoryIds.length || !fields.ageGroups.length)) {
+      throw new Error("Published products require at least one category and one age group.");
+    }
+
+    const currentSlugRef = slugRef(current.slug);
+    const slugChanged = current.slug !== fields.slug;
+    const currentRegistrySnapshot = await transaction.get(currentSlugRef);
+    const updatedRegistrySnapshot = slugChanged
+      ? await transaction.get(updatedSlugRef)
+      : currentRegistrySnapshot;
+    const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
+
+    if (!currentRegistrySnapshot.exists() || currentRegistrySnapshot.data().productId !== normalizedId) {
+      throw new Error("The product slug registry is missing or inconsistent; repair it before editing.");
+    }
+    if (slugChanged && updatedRegistrySnapshot.exists()) {
+      throw new Error("That product slug is already in use.");
+    }
+
+    transaction.update(targetRef, {
+      ...fields,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid
+    });
+    if (current.status === "Published") {
+      transaction.set(publicRef, toPublicProductProjection(normalizedId, { ...current, ...fields }));
+    }
+
+    if (slugChanged) {
+      transaction.set(updatedSlugRef, {
+        productId: normalizedId,
+        createdAt: serverTimestamp(),
+        createdBy: uid
+      });
+      transaction.delete(currentSlugRef);
+    }
+  });
+}
+
+/** Change publication state; Scheduled products require manual publishing after their time. */
+export async function setProductStatus(productId, nextStatus, scheduledPublishAt = null) {
+  const uid = currentAdminUid();
+  const normalizedId = validateProductId(productId);
+  if (!PRODUCT_STATUSES.has(nextStatus)) throw new Error("Unsupported product status.");
+
+  const targetRef = productRef(normalizedId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(targetRef);
+    if (!snapshot.exists()) throw new Error("Product not found.");
+    const current = snapshot.data();
+    if (current.deletedAt != null) throw new Error("Restore the product before changing its status.");
+    if (current.couponRestrictionCount > 0
+      && nextStatus !== "Published"
+      && nextStatus !== current.status) {
+      throw new Error("This product is assigned to one or more coupons and must remain Published until those coupon selections are removed.");
+    }
+
+    const registryRef = slugRef(current.slug);
+    const registry = await transaction.get(registryRef);
+    if (!registry.exists() || registry.data().productId !== normalizedId) {
+      throw new Error("The product slug registry is missing or inconsistent; repair it before changing status.");
+    }
+
+    const transitions = {
+      Draft: new Set(["Published", "Scheduled", "Inactive"]),
+      Scheduled: new Set(["Published", "Draft", "Inactive"]),
+      Published: new Set(["Inactive"]),
+      Inactive: new Set(["Published", "Draft", "Scheduled"])
+    };
+    if (nextStatus !== current.status && !transitions[current.status]?.has(nextStatus)) {
+      throw new Error(`Cannot change product status from ${current.status} to ${nextStatus}.`);
+    }
+    const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
+    if (nextStatus === current.status && nextStatus !== "Scheduled") {
+      const projectionSnapshot = await transaction.get(publicRef);
+      if (nextStatus === "Published") {
+        const expectedProjection = toPublicProductProjection(normalizedId, current);
+        if (!projectionSnapshot.exists()
+          || !publicProjectionMatches(projectionSnapshot.data(), expectedProjection)) {
+          transaction.set(publicRef, expectedProjection);
+        }
+      } else if (projectionSnapshot.exists()) {
+        transaction.delete(publicRef);
+      }
+      return;
+    }
+
+    const projectionSnapshot = nextStatus !== "Published"
+      ? await transaction.get(publicRef)
+      : null;
+
+    const update = {
+      status: nextStatus,
+      scheduledPublishAt: null,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid
+    };
+
+    if (nextStatus === "Scheduled") {
+      const date = scheduledPublishAt instanceof Date
+        ? scheduledPublishAt
+        : scheduledPublishAt?.toDate?.();
+      if (!date || Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
+        throw new Error("Choose a future time to schedule this product.");
+      }
+      update.scheduledPublishAt = scheduledPublishAt?.toDate
+        ? scheduledPublishAt
+        : scheduledPublishAt;
+    } else if (nextStatus === "Published") {
+      if (!current.categoryIds?.length || !current.ageGroups?.length) {
+        throw new Error("A category and age group are required before publishing.");
+      }
+      if (
+        current.status === "Scheduled" &&
+        current.scheduledPublishAt?.toDate?.().getTime() > Date.now()
+      ) {
+        throw new Error("This product cannot be published before its scheduled time.");
+      }
+      update.publishedAt = serverTimestamp();
+      update.publishedBy = uid;
+    }
+
+    transaction.update(targetRef, update);
+    if (nextStatus === "Published") {
+      transaction.set(publicRef, toPublicProductProjection(
+        normalizedId,
+        { ...current, ...update },
+        { allowServerTimestamp: true }
+      ));
+    } else if (projectionSnapshot?.exists()) {
+      transaction.delete(publicRef);
+    }
+  });
+}
+
+/** Soft delete only; the slug remains reserved for a possible restore. */
+export async function softDeleteProduct(productId) {
+  const uid = currentAdminUid();
+  const normalizedId = validateProductId(productId);
+  const targetRef = productRef(normalizedId);
+
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(targetRef);
+    if (!snapshot.exists()) throw new Error("Product not found.");
+    const product = snapshot.data();
+    const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
+    if (product.deletedAt != null) {
+      const projectionSnapshot = await transaction.get(publicRef);
+      if (projectionSnapshot.exists()) transaction.delete(publicRef);
+      return;
+    }
+    if (product.couponRestrictionCount > 0) {
+      throw new Error("This product is assigned to one or more coupons. Remove those coupon selections before deleting it.");
+    }
+
+    const registryRef = slugRef(product.slug);
+    const registry = await transaction.get(registryRef);
+    if (!registry.exists() || registry.data().productId !== normalizedId) {
+      throw new Error("The product slug registry is missing or inconsistent; repair it before deleting.");
+    }
+
+    const projectionSnapshot = await transaction.get(publicRef);
+
+    transaction.update(targetRef, {
+      deletedAt: serverTimestamp(),
+      deletedBy: uid,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid
+    });
+    if (projectionSnapshot.exists()) transaction.delete(publicRef);
+  });
+}
+
+/** Restore only into Draft so deleted products cannot silently become purchasable. */
+export async function restoreProduct(productId) {
+  const uid = currentAdminUid();
+  const normalizedId = validateProductId(productId);
+  const targetRef = productRef(normalizedId);
+
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(targetRef);
+    if (!snapshot.exists()) throw new Error("Product not found.");
+    const product = snapshot.data();
+    if (product.deletedAt == null) throw new Error("Product is not deleted.");
+
+    const registryRef = slugRef(product.slug);
+    const registry = await transaction.get(registryRef);
+    if (!registry.exists() || registry.data().productId !== normalizedId) {
+      throw new Error("The product slug registry is missing or inconsistent; repair it before restoring.");
+    }
+
+    const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
+    const projectionSnapshot = await transaction.get(publicRef);
+
+    transaction.update(targetRef, {
+      status: "Draft",
+      scheduledPublishAt: null,
+      deletedAt: null,
+      deletedBy: null,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid
+    });
+    if (projectionSnapshot.exists()) transaction.delete(publicRef);
+  });
+}
+
+/** Read private Drive metadata through the separate admin-only document. */
+export async function getPrivateDriveFile(productId) {
+  const snapshot = await getDoc(doc(db, PRIVATE_FILES, validateProductId(productId)));
+  return snapshot.exists() ? snapshot.data() : null;
+}
+
+/** Save private Drive metadata; Rules verify active admin access and product existence. */
+export async function setPrivateDriveFileId(productId, driveFileId) {
+  const uid = currentAdminUid();
+  const normalizedId = validateProductId(productId);
+  if (typeof driveFileId !== "string" || !driveFileId.trim() || driveFileId.trim().length > 256 || driveFileId.includes("/")) {
+    throw new Error("A valid private Drive file ID is required.");
+  }
+
+  const privateRef = doc(db, PRIVATE_FILES, normalizedId);
+  const targetRef = productRef(normalizedId);
+  await runTransaction(db, async (transaction) => {
+    const [productSnapshot, privateSnapshot] = await Promise.all([
+      transaction.get(targetRef),
+      transaction.get(privateRef)
+    ]);
+    if (!productSnapshot.exists()) throw new Error("Product not found.");
+
+    const old = privateSnapshot.exists() ? privateSnapshot.data() : null;
+    transaction.set(privateRef, {
+      driveFileId: driveFileId.trim(),
+      createdAt: old?.createdAt || serverTimestamp(),
+      createdBy: old?.createdBy || uid,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid
+    });
+  });
+}

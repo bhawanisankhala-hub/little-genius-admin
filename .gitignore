@@ -1,0 +1,28 @@
+# Local operating-system/editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Private local credentials and environment files
+.env
+.env.*
+!.env.example
+service-account*.json
+*serviceAccount*.json
+credentials*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Logs, backups, source maps, and local tooling artifacts
+*.log
+*.bak
+*.backup
+*.map
+node_modules/
+.firebase/
+
+# Firebase Web App configuration and the reCAPTCHA Enterprise site key are
+# public client-side values required by the app; do not add them here.

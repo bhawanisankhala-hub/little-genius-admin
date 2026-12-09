@@ -1,0 +1,182 @@
+
+/* =========================================
+   LITTLE GENIUS ADMIN PANEL
+   GLOBAL DESIGN SYSTEM
+   ========================================= */
+
+/* ---------- LIGHT THEME ---------- */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Brand */
+  --color-primary: #5b5ce2;
+  --color-primary-hover: #494acb;
+  --color-primary-soft: #eeeeff;
+
+  /* Backgrounds */
+  --bg-body: #f6f7fb;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: #f2f3f8;
+  --bg-active: #eeeeff;
+
+  /* Text */
+  --text-primary: #202235;
+  --text-secondary: #666b80;
+  --text-muted: #969bad;
+  --text-inverse: #ffffff;
+
+  /* Borders */
+  --border-color: #e8eaf1;
+  --border-strong: #d9dce7;
+
+  /* Status */
+  --color-success: #159b68;
+  --color-success-soft: #e5f7ef;
+
+  --color-warning: #d99216;
+  --color-warning-soft: #fff5df;
+
+  --color-danger: #dc4b58;
+  --color-danger-soft: #ffebed;
+
+  --color-info: #3684d9;
+  --color-info-soft: #e8f2ff;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px rgba(30, 35, 70, 0.04);
+  --shadow-md: 0 8px 24px rgba(30, 35, 70, 0.07);
+  --shadow-lg: 0 16px 40px rgba(30, 35, 70, 0.10);
+
+  /* Scrollbar */
+  --scrollbar-thumb: #cdd0dd;
+}
+
+/* ---------- DARK THEME ---------- */
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Brand */
+  --color-primary: #8586ff;
+  --color-primary-hover: #a0a1ff;
+  --color-primary-soft: #29294c;
+
+  /* Backgrounds */
+  --bg-body: #11121a;
+  --bg-sidebar: #191a25;
+  --bg-card: #1d1e2b;
+  --bg-input: #222331;
+  --bg-hover: #292a39;
+  --bg-active: #30304f;
+
+  /* Text */
+  --text-primary: #f2f3fa;
+  --text-secondary: #b1b4c6;
+  --text-muted: #85899e;
+  --text-inverse: #171824;
+
+  /* Borders */
+  --border-color: #303141;
+  --border-strong: #414256;
+
+  /* Status */
+  --color-success: #43c994;
+  --color-success-soft: #193d32;
+
+  --color-warning: #f2bb54;
+  --color-warning-soft: #49391d;
+
+  --color-danger: #ff727d;
+  --color-danger-soft: #49262d;
+
+  --color-info: #6aaeff;
+  --color-info-soft: #203752;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.15);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.22);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.30);
+
+  /* Scrollbar */
+  --scrollbar-thumb: #45475a;
+}
+
+/* ---------- TYPOGRAPHY ---------- */
+
+:root {
+  --font-primary: "Inter", "Segoe UI", Arial, sans-serif;
+
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-md: 1.0625rem;
+  --font-size-lg: 1.25rem;
+  --font-size-xl: 1.5rem;
+  --font-size-2xl: 1.875rem;
+  --font-size-3xl: 2.25rem;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.7;
+}
+
+/* ---------- SPACING ---------- */
+
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+}
+
+/* ---------- LAYOUT ---------- */
+
+:root {
+  --sidebar-width: 260px;
+  --header-height: 72px;
+
+  --content-max-width: 1600px;
+
+  --page-padding: 28px;
+
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-overlay: 900;
+  --z-modal: 1000;
+  --z-toast: 1100;
+}
+
+/* ---------- BORDERS & RADIUS ---------- */
+
+:root {
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+  --radius-full: 9999px;
+}
+
+/* ---------- TRANSITIONS ---------- */
+
+:root {
+  --transition-fast: 150ms ease;
+  --transition-normal: 250ms ease;
+  --transition-slow: 350ms ease;
+}
