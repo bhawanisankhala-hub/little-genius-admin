@@ -62,7 +62,11 @@ const PUBLISH_DIAGNOSTIC_PRODUCT_FIELDS = [
 
 function publishDiagnosticsEnabled() {
   try {
-    return new URLSearchParams(globalThis.location?.search || "").get("debugPublish") === "1";
+    const location = globalThis.location;
+    const searches = [location?.search || ""];
+    const hashQueryIndex = (location?.hash || "").indexOf("?");
+    if (hashQueryIndex >= 0) searches.push(location.hash.slice(hashQueryIndex));
+    return searches.some((search) => new URLSearchParams(search).get("debugPublish") === "1");
   } catch {
     return false;
   }
