@@ -16,6 +16,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 
 import { db } from "../core/firebase.js";
+import { getProductSummaryCounts } from "./products.js";
 
 const INDIA_TIME_ZONE = "Asia/Kolkata";
 const MAX_TREND_DOCUMENTS = 5000;
@@ -152,33 +153,11 @@ export async function getDashboardCustomerCount() {
   return readCount(collection(db, "customers"));
 }
 
-/**
- * Overall product counts without relying on deletedAt being present or null.
- * Existing order logic treats any present, non-null deletedAt as deleted.
- */
+/** Product totals share the same paginated catalog scan and deletion rule as Products. */
 export async function getDashboardProductCounts() {
-  const products = collection(db, "products");
-  const deletedProducts = query(products, where("deletedAt", ">", null));
-  const publishedProducts = query(
-    products,
-    where("status", "==", "Published")
-  );
-  const deletedPublishedProducts = query(
-    products,
-    where("status", "==", "Published"),
-    where("deletedAt", ">", null)
-  );
-
-  const [allCount, deletedCount, publishedCount, deletedPublishedCount] =
-    await Promise.all([
-      readCount(products),
-      readCount(deletedProducts),
-      readCount(publishedProducts),
-      readCount(deletedPublishedProducts)
-    ]);
-
-  const totalProducts = Math.max(0, allCount - deletedCount);
-  const activeProducts = Math.max(0, publishedCount - deletedPublishedCount);
+  const counts = await getProductSummaryCounts();
+  const totalProducts = counts.total;
+  const activeProducts = counts.published;
 
   return {
     totalProducts,

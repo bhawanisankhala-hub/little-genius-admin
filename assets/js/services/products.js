@@ -10,7 +10,6 @@ import {
   documentId,
   getDoc,
   getDocs,
-  getCountFromServer,
   limit,
   orderBy,
   query,
@@ -51,6 +50,19 @@ function currentAdminUid() {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error("An authenticated admin session is required.");
   return uid;
+}
+
+function reportLocalStatusTransactionFailure(error, productId, nextStatus, diagnostic) {
+  const hostname = globalThis.location?.hostname;
+  if (hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "::1") return;
+  globalThis.console?.error("[Little Genius dev] Product status transaction failed", {
+    operation: "Firestore runTransaction commit",
+    productId,
+    nextStatus,
+    errorCode: error?.code || "unknown",
+    readPaths: diagnostic.readPaths,
+    writePaths: diagnostic.writePaths
+  });
 }
 
 function validateProductId(productId) {
@@ -395,26 +407,35 @@ export async function getProductsPage({
   };
 }
 
-/** Read summary counts with Firestore aggregation queries rather than downloading documents. */
+/** Count canonical catalog records with the same non-deleted definition as the list. */
 export async function getProductSummaryCounts() {
   const products = collection(db, PRODUCTS);
-  const deleted = query(products, where("deletedAt", ">", null));
-  const count = async (source) => (await getCountFromServer(source)).data().count;
-  const statuses = ["Published", "Draft", "Scheduled", "Inactive"];
+  const counts = { total: 0, deleted: 0, published: 0, draft: 0, scheduled: 0, inactive: 0 };
+  let cursor = null;
+  let hasMore = true;
 
-  const [allCount, deletedCount, ...statusCounts] = await Promise.all([
-    count(products),
-    count(deleted),
-    ...statuses.flatMap((status) => [
-      count(query(products, where("status", "==", status))),
-      count(query(products, where("status", "==", status), where("deletedAt", ">", null)))
-    ])
-  ]);
-
-  const counts = { total: Math.max(0, allCount - deletedCount), deleted: deletedCount };
-  statuses.forEach((status, index) => {
-    counts[status.toLowerCase()] = Math.max(0, statusCounts[index * 2] - statusCounts[index * 2 + 1]);
-  });
+  // A documentId scan includes legacy records even when sortable or lifecycle
+  // fields are absent. Avoid range comparisons against null for timestamps.
+  while (hasMore) {
+    const constraints = [orderBy(documentId(), "asc")];
+    if (cursor) constraints.push(startAfter(cursor));
+    constraints.push(limit(MAX_PAGE_SIZE));
+    const snapshot = await getDocs(query(products, ...constraints));
+    for (const productSnapshot of snapshot.docs) {
+      const product = productSnapshot.data();
+      if (product.deletedAt != null) {
+        counts.deleted += 1;
+        continue;
+      }
+      counts.total += 1;
+      const statusCountKey = String(product.status || "").toLowerCase();
+      if (Object.hasOwn(counts, statusCountKey) && statusCountKey !== "total" && statusCountKey !== "deleted") {
+        counts[statusCountKey] += 1;
+      }
+    }
+    hasMore = snapshot.docs.length === MAX_PAGE_SIZE;
+    cursor = snapshot.docs.at(-1) || null;
+  }
   return counts;
 }
 
@@ -541,7 +562,11 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
   if (!PRODUCT_STATUSES.has(nextStatus)) throw new Error("Unsupported product status.");
 
   const targetRef = productRef(normalizedId);
+  const diagnostic = { readPaths: [], writePaths: [] };
   await runTransaction(db, async (transaction) => {
+    diagnostic.readPaths = [];
+    diagnostic.writePaths = [];
+    diagnostic.readPaths.push(targetRef.path);
     const snapshot = await transaction.get(targetRef);
     if (!snapshot.exists()) throw new Error("Product not found.");
     const current = snapshot.data();
@@ -553,6 +578,7 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
     }
 
     const registryRef = slugRef(current.slug);
+    diagnostic.readPaths.push(registryRef.path);
     const registry = await transaction.get(registryRef);
     if (!registry.exists() || registry.data().productId !== normalizedId) {
       throw new Error("The product slug registry is missing or inconsistent; repair it before changing status.");
@@ -569,22 +595,27 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
     }
     const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
     if (nextStatus === current.status && nextStatus !== "Scheduled") {
+      diagnostic.readPaths.push(publicRef.path);
       const projectionSnapshot = await transaction.get(publicRef);
       if (nextStatus === "Published") {
         const expectedProjection = toPublicProductProjection(normalizedId, current);
         if (!projectionSnapshot.exists()
           || !publicProjectionMatches(projectionSnapshot.data(), expectedProjection)) {
+          diagnostic.writePaths.push(`${publicRef.path} (set)`);
           transaction.set(publicRef, expectedProjection);
         }
       } else if (projectionSnapshot.exists()) {
+        diagnostic.writePaths.push(`${publicRef.path} (delete)`);
         transaction.delete(publicRef);
       }
       return;
     }
 
-    const projectionSnapshot = nextStatus !== "Published"
-      ? await transaction.get(publicRef)
-      : null;
+    let projectionSnapshot = null;
+    if (nextStatus !== "Published") {
+      diagnostic.readPaths.push(publicRef.path);
+      projectionSnapshot = await transaction.get(publicRef);
+    }
 
     const update = {
       status: nextStatus,
@@ -617,16 +648,22 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
       update.publishedBy = uid;
     }
 
+    diagnostic.writePaths.push(`${targetRef.path} (update)`);
     transaction.update(targetRef, update);
     if (nextStatus === "Published") {
+      diagnostic.writePaths.push(`${publicRef.path} (set)`);
       transaction.set(publicRef, toPublicProductProjection(
         normalizedId,
         { ...current, ...update },
         { allowServerTimestamp: true }
       ));
     } else if (projectionSnapshot?.exists()) {
+      diagnostic.writePaths.push(`${publicRef.path} (delete)`);
       transaction.delete(publicRef);
     }
+  }).catch((error) => {
+    reportLocalStatusTransactionFailure(error, normalizedId, nextStatus, diagnostic);
+    throw error;
   });
 }
 

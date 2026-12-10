@@ -1,6 +1,9 @@
 name: Deploy Admin Panel to GitHub Pages
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 # Unspecified GITHUB_TOKEN permissions are none. Jobs grant only what they use.
@@ -21,9 +24,10 @@ jobs:
 
       - name: Prepare static site directory
         run: |
-          mkdir -p _site
-          cp index.html _site/index.html
-          cp -R assets _site/assets
+          asset_dir="assets-${GITHUB_SHA}"
+          mkdir -p "_site/${asset_dir}"
+          cp -R assets/. "_site/${asset_dir}/"
+          sed "s|\./assets/|./${asset_dir}/|g" index.html > _site/index.html
 
       - name: Upload static Admin Panel files
         uses: actions/upload-pages-artifact@v4
