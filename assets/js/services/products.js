@@ -399,6 +399,9 @@ export function toPublicProductProjection(productId, product, { allowServerTimes
     throw new Error("Public product publication time is invalid.");
   }
 
+  const optionalNameHi = Object.prototype.hasOwnProperty.call(product, "nameHi")
+    ? { nameHi: product.nameHi }
+    : {};
   const projection = {
     productId,
     name: product.name,
@@ -412,9 +415,9 @@ export function toPublicProductProjection(productId, product, { allowServerTimes
     fileFormat: product.fileFormat,
     categoryIds,
     ageGroups,
-    publishedAt
+    publishedAt,
+    ...optionalNameHi
   };
-  if (Object.hasOwn(product, "nameHi")) projection.nameHi = product.nameHi;
   return projection;
 }
 
