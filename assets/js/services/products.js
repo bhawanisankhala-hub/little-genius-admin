@@ -470,6 +470,9 @@ export async function updateProduct(productId, input) {
       ? await transaction.get(updatedSlugRef)
       : currentRegistrySnapshot;
     const publicRef = doc(db, PUBLIC_PRODUCTS, normalizedId);
+    // Rules require every non-Published product to have no public projection.
+    // Read before any writes so a stale projection can be removed atomically.
+    const publicSnapshot = await transaction.get(publicRef);
 
     if (!currentRegistrySnapshot.exists() || currentRegistrySnapshot.data().productId !== normalizedId) {
       throw new Error("The product slug registry is missing or inconsistent; repair it before editing.");
@@ -485,6 +488,8 @@ export async function updateProduct(productId, input) {
     });
     if (current.status === "Published") {
       transaction.set(publicRef, toPublicProductProjection(normalizedId, { ...current, ...fields }));
+    } else if (publicSnapshot.exists()) {
+      transaction.delete(publicRef);
     }
 
     if (slugChanged) {
