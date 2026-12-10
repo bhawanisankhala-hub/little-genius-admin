@@ -1,7 +1,6 @@
-/** Admin-only access to contact messages. Expected existing record fields are
+/** Admin-only access to Blogger contact messages. Storefront records contain
  * name, email, subject, message, createdAt, status, and normalized searchTerms.
- * The contact-submission flow is outside this repository; this service never
- * creates documents. */
+ * Firestore snapshot IDs are the message IDs; legacy extra fields are ignored. */
 import {
   Timestamp,
   collection,
@@ -80,12 +79,15 @@ function normalizeMessage(snapshot) {
   const data = snapshot.data();
   const receivedAt = data?.createdAt;
   if (
+    !snapshot?.id || typeof snapshot.id !== "string" ||
     !data || typeof data.name !== "string" || !data.name.trim() ||
     typeof data.email !== "string" || !data.email.trim() ||
     typeof data.subject !== "string" || !data.subject.trim() ||
     typeof data.message !== "string" || !data.message.trim() ||
-    typeof receivedAt?.toDate !== "function" || !STATUSES.has(data.status) ||
-    !Array.isArray(data.searchTerms)
+    typeof receivedAt?.toDate !== "function" ||
+    !(STATUSES.has(data.status) || data.status === "unread") ||
+    !Array.isArray(data.searchTerms) ||
+    !data.searchTerms.every((term) => typeof term === "string")
   ) {
     throw new Error(`Message ${snapshot.id} does not match the required Messages record schema.`);
   }
@@ -96,7 +98,9 @@ function normalizeMessage(snapshot) {
     subject: data.subject,
     message: data.message,
     createdAt: receivedAt,
-    status: data.status,
+    // Public form submissions use the required lowercase wire value. Keep the
+    // existing Admin Messages UI and moderation actions on their established labels.
+    status: data.status === "unread" ? "Unread" : data.status,
     searchTerms: data.searchTerms
   };
 }
@@ -104,7 +108,9 @@ function normalizeMessage(snapshot) {
 function statusQuery(status) {
   if (status === "All") return [];
   if (!STATUSES.has(status)) throw new Error("Choose a valid message status.");
-  return [where("status", "==", status)];
+  return status === "Unread"
+    ? [where("status", "in", ["Unread", "unread"])]
+    : [where("status", "==", status)];
 }
 
 function searchQuery(search) {
@@ -123,7 +129,7 @@ export async function getMessageMetrics() {
   const ref = collection(db, MESSAGES);
   const [total, unread, read, resolved] = await Promise.all([
     getCountFromServer(ref),
-    getCountFromServer(query(ref, where("status", "==", "Unread"))),
+    getCountFromServer(query(ref, where("status", "in", ["Unread", "unread"]))),
     getCountFromServer(query(ref, where("status", "==", "Read"))),
     getCountFromServer(query(ref, where("status", "==", "Resolved")))
   ]);
