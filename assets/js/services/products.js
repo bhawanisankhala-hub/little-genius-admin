@@ -340,7 +340,8 @@ export async function getProductsPage({
       constraints.push(orderBy(documentId(), "desc"));
     }
   } else {
-    constraints.push(where("deletedAt", "==", null));
+    // Do not filter deletedAt == null here: that excludes legacy products
+    // where the field is absent, although counts correctly treat them as live.
     if (status !== "All") constraints.push(where("status", "==", status));
     if (hasSearch) {
       constraints.push(where("name", ">=", normalizedSearch));
@@ -352,15 +353,45 @@ export async function getProductsPage({
       constraints.push(orderBy(documentId(), sortDirection));
     }
   }
-  if (cursor) constraints.push(startAfter(cursor));
-  constraints.push(limit(size + 1));
+  const pageDocs = [];
+  let scanCursor = cursor;
+  let nextCursor = null;
+  let exhausted = false;
+  const scanSize = Math.min(size + 1, MAX_PAGE_SIZE + 1);
 
-  const snapshot = await getDocs(query(collection(db, PRODUCTS), ...constraints));
-  const pageDocs = snapshot.docs.slice(0, size);
+  // Soft-deleted rows are included in the ordered stream, then skipped. Keep
+  // scanning until this page has one lookahead live row or the stream ends.
+  while (pageDocs.length <= size && !exhausted) {
+    const scanConstraints = [...constraints];
+    if (scanCursor) scanConstraints.push(startAfter(scanCursor));
+    scanConstraints.push(limit(scanSize));
+    const snapshot = await getDocs(query(collection(db, PRODUCTS), ...scanConstraints));
+    if (!snapshot.docs.length) {
+      exhausted = true;
+      break;
+    }
+
+    for (const productSnapshot of snapshot.docs) {
+      const previousCursor = scanCursor;
+      scanCursor = productSnapshot;
+      const product = productSnapshot.data();
+      if (status !== "Deleted" && product.deletedAt != null) continue;
+      pageDocs.push(productSnapshot);
+      if (pageDocs.length > size) {
+        nextCursor = previousCursor;
+        break;
+      }
+    }
+
+    if (pageDocs.length > size) break;
+    if (snapshot.docs.length < scanSize) exhausted = true;
+  }
+
+  const hasMore = pageDocs.length > size;
   return {
-    products: pageDocs.map(formatProduct),
-    hasMore: snapshot.docs.length > size,
-    nextCursor: snapshot.docs.length > size ? pageDocs[pageDocs.length - 1] : null
+    products: pageDocs.slice(0, size).map(formatProduct),
+    hasMore,
+    nextCursor: hasMore ? nextCursor : null
   };
 }
 
