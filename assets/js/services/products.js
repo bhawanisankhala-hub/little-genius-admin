@@ -192,6 +192,53 @@ async function reportPublishTransactionFailure(error, uid, productId, diagnostic
   });
 }
 
+function reportPublishTransactionSuccess(uid, productId, diagnostic) {
+  if (!publishDiagnosticsEnabled()) return;
+  globalThis.console?.info?.("[Little Genius Publish Diagnostic]", {
+    operation: "Firestore runTransaction commit",
+    result: "success",
+    authUid: uid,
+    productId,
+    productPath: `${PRODUCTS}/${productId}`,
+    canonicalProductBefore: sanitizeProductForPublishDiagnostic(diagnostic.productBefore),
+    canonicalProductAfter: sanitizeProductForPublishDiagnostic(
+      diagnostic.productAfter,
+      diagnostic.productAfterServerTimestampFields
+    ),
+    slugPath: diagnostic.slugPath,
+    slugDocument: diagnostic.slugDocument
+      ? {
+        productId: diagnostic.slugDocument.productId ?? null,
+        createdAt: diagnosticValue(diagnostic.slugDocument.createdAt ?? null)
+      }
+      : null,
+    proposedPublicProjection: sanitizePublicProjectionForPublishDiagnostic(
+      diagnostic.proposedPublicProjection,
+      diagnostic.publicProjectionServerTimestampFields
+    ),
+    transactionReadPaths: diagnostic.readPaths,
+    attemptedWritePaths: diagnostic.writePaths
+  });
+}
+
+function reportDiagnosticStage(report, stage, result, readPaths, writePaths, error = null) {
+  const entry = {
+    stage,
+    result,
+    readPaths: [...readPaths],
+    writePaths: [...writePaths]
+  };
+  if (error) {
+    entry.error = {
+      code: error.code || "unknown",
+      message: sanitizeDiagnosticErrorMessage(error.message)
+    };
+  }
+  report.stages.push(entry);
+  const logger = result === "success" ? globalThis.console?.info : globalThis.console?.error;
+  logger?.call(globalThis.console, "[Little Genius Publish Test]", entry);
+}
+
 function validateProductId(productId) {
   if (typeof productId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(productId)) {
     throw new Error("A valid product ID is required.");
@@ -814,6 +861,240 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
     }
     throw error;
   });
+  reportPublishTransactionSuccess(uid, normalizedId, diagnostic);
+}
+
+/**
+ * Run a Rules-authorized, isolated Draft-to-Published transaction from the
+ * signed-in admin client. This is deliberately opt-in and leaves only a
+ * soft-deleted product plus its reserved diagnostic slug, as product hard
+ * deletion and ordinary slug release are forbidden by the deployed Rules.
+ */
+export async function runPublishPermissionDiagnostic() {
+  if (!publishDiagnosticsEnabled()) {
+    throw new Error("Open the Admin Panel with ?debugPublish=1 before running this diagnostic.");
+  }
+
+  const uid = currentAdminUid();
+  const report = { authUid: uid, productId: null, slug: null, stages: [], publishSucceeded: false };
+  const suffix = globalThis.crypto?.randomUUID?.().replaceAll("-", "");
+  if (!suffix) {
+    throw new Error("This browser does not provide crypto.randomUUID(); no diagnostic records were created.");
+  }
+
+  const productId = `publish_diag_${Date.now()}_${suffix.slice(0, 20)}`;
+  const slug = `publish-diag-${Date.now()}-${suffix.slice(0, 20)}`;
+  report.productId = productId;
+  report.slug = slug;
+  const productDocument = doc(db, PRODUCTS, productId);
+  const slugDocument = slugRef(slug);
+  const publicDocument = doc(db, PUBLIC_PRODUCTS, productId);
+  const resultPaths = [productDocument.path, slugDocument.path, publicDocument.path];
+  const categoryId = "hKl4tvYHFZtXodF0nUEb";
+
+  const preflightPaths = [
+    `adminUsers/${uid}`,
+    productDocument.path,
+    slugDocument.path,
+    publicDocument.path,
+    `categories/${categoryId}`
+  ];
+  let created = false;
+  try {
+    const [adminSnapshot, productSnapshot, slugSnapshot, publicSnapshot, categorySnapshot] = await Promise.all([
+      getDoc(doc(db, "adminUsers", uid)),
+      getDoc(productDocument),
+      getDoc(slugDocument),
+      getDoc(publicDocument),
+      getDoc(doc(db, "categories", categoryId))
+    ]);
+    const adminData = adminSnapshot.exists() ? adminSnapshot.data() : null;
+    if (!adminSnapshot.exists() || adminData.status !== "active" || adminData.role !== "admin") {
+      reportDiagnosticStage(report, "preflight", "blocked", preflightPaths, [], null);
+      report.preflight = { adminStatus: adminData?.status ?? null, adminRole: adminData?.role ?? null };
+      return report;
+    }
+    if (productSnapshot.exists() || slugSnapshot.exists() || publicSnapshot.exists()) {
+      report.preflight = {
+        adminStatus: adminData.status,
+        adminRole: adminData.role,
+        collision: {
+          productExists: productSnapshot.exists(),
+          slugExists: slugSnapshot.exists(),
+          publicProjectionExists: publicSnapshot.exists()
+        }
+      };
+      reportDiagnosticStage(report, "preflight-collision-check", "blocked", preflightPaths, []);
+      return report;
+    }
+    if (!categorySnapshot.exists() || categorySnapshot.data().status !== "Active") {
+      report.preflight = {
+        adminStatus: adminData.status,
+        adminRole: adminData.role,
+        categoryExists: categorySnapshot.exists(),
+        categoryStatus: categorySnapshot.exists() ? categorySnapshot.data().status ?? null : null
+      };
+      reportDiagnosticStage(report, "preflight-category-check", "blocked", preflightPaths, []);
+      return report;
+    }
+    report.preflight = { adminStatus: adminData.status, adminRole: adminData.role, categoryStatus: "Active" };
+    reportDiagnosticStage(report, "preflight", "success", preflightPaths, []);
+
+    const draft = {
+      name: `Publish diagnostic ${suffix.slice(0, 8)}`,
+      nameHi: "",
+      slug,
+      description: "Temporary Rules-authorized Publish diagnostic product.",
+      descriptionHi: "",
+      mainImage: "",
+      previewImageUrls: [],
+      sellingPrice: 1,
+      pageCount: 1,
+      fileFormat: "PDF",
+      categoryIds: [categoryId],
+      ageGroups: ["2-3"],
+      status: "Draft",
+      scheduledPublishAt: null,
+      publishedAt: null,
+      publishedBy: null,
+      deletedAt: null,
+      deletedBy: null,
+      createdAt: serverTimestamp(),
+      createdBy: uid,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid,
+      schemaVersion: 1,
+      couponRestrictionCount: 0,
+      couponRestrictionMutation: null
+    };
+    const createReads = [productDocument.path, slugDocument.path, publicDocument.path];
+    const createWrites = [`${productDocument.path} (set)`, `${slugDocument.path} (set)`];
+    try {
+      await runTransaction(db, async (transaction) => {
+        const productBefore = await transaction.get(productDocument);
+        const slugBefore = await transaction.get(slugDocument);
+        const publicBefore = await transaction.get(publicDocument);
+        if (productBefore.exists() || slugBefore.exists() || publicBefore.exists()) {
+          throw new Error("A diagnostic path became occupied after preflight; no diagnostic writes were made.");
+        }
+        transaction.set(productDocument, draft);
+        transaction.set(slugDocument, {
+          productId,
+          createdAt: serverTimestamp(),
+          createdBy: uid
+        });
+      });
+      created = true;
+      reportDiagnosticStage(report, "create-draft-and-slug", "success", createReads, createWrites);
+    } catch (error) {
+      reportDiagnosticStage(report, "create-draft-and-slug", "failure", createReads, createWrites, error);
+      return report;
+    }
+
+    try {
+      await setProductStatus(productId, "Published");
+      report.publishSucceeded = true;
+      reportDiagnosticStage(
+        report,
+        "draft-to-published",
+        "success",
+        [productDocument.path, slugDocument.path],
+        [`${productDocument.path} (update)`, `${publicDocument.path} (set)`]
+      );
+    } catch (error) {
+      reportDiagnosticStage(
+        report,
+        "draft-to-published",
+        "failure",
+        [productDocument.path, slugDocument.path],
+        [`${productDocument.path} (update)`, `${publicDocument.path} (set)`],
+        error
+      );
+    }
+
+    try {
+      const [publishedProduct, publishedSlug, publishedProjection] = await Promise.all([
+        getDoc(productDocument), getDoc(slugDocument), getDoc(publicDocument)
+      ]);
+      const liveProduct = publishedProduct.exists() ? publishedProduct.data() : null;
+      report.publishState = {
+        status: liveProduct?.status ?? null,
+        deleted: liveProduct?.deletedAt != null,
+        slugOwner: publishedSlug.exists() ? publishedSlug.data().productId ?? null : null,
+        publicProjectionExists: publishedProjection.exists()
+      };
+      reportDiagnosticStage(report, "verify-publish-state", "success", resultPaths, []);
+    } catch (error) {
+      reportDiagnosticStage(report, "verify-publish-state", "failure", resultPaths, [], error);
+    }
+  } catch (error) {
+    reportDiagnosticStage(report, "preflight", "failure", preflightPaths, [], error);
+    return report;
+  } finally {
+    if (created) {
+      try {
+        await setProductStatus(productId, "Inactive");
+        reportDiagnosticStage(
+          report,
+          "cleanup-set-inactive",
+          "success",
+          [productDocument.path, slugDocument.path, publicDocument.path],
+          [`${productDocument.path} (update)`, `${publicDocument.path} (delete if present)`]
+        );
+      } catch (error) {
+        reportDiagnosticStage(
+          report,
+          "cleanup-set-inactive",
+          "failure",
+          [productDocument.path, slugDocument.path, publicDocument.path],
+          [`${productDocument.path} (update)`, `${publicDocument.path} (delete if present)`],
+          error
+        );
+      }
+      try {
+        await softDeleteProduct(productId);
+        reportDiagnosticStage(
+          report,
+          "cleanup-soft-delete",
+          "success",
+          [productDocument.path, slugDocument.path, publicDocument.path],
+          [`${productDocument.path} (update)`, `${publicDocument.path} (delete if present)`]
+        );
+      } catch (error) {
+        reportDiagnosticStage(
+          report,
+          "cleanup-soft-delete",
+          "failure",
+          [productDocument.path, slugDocument.path, publicDocument.path],
+          [`${productDocument.path} (update)`, `${publicDocument.path} (delete if present)`],
+          error
+        );
+      }
+      try {
+        const [finalProduct, finalSlug, finalProjection] = await Promise.all([
+          getDoc(productDocument), getDoc(slugDocument), getDoc(publicDocument)
+        ]);
+        const finalData = finalProduct.exists() ? finalProduct.data() : null;
+        report.cleanupState = {
+          productExists: Boolean(finalData),
+          productStatus: finalData?.status ?? null,
+          softDeleted: finalData?.deletedAt != null,
+          slugExists: finalSlug.exists(),
+          slugOwner: finalSlug.exists() ? finalSlug.data().productId ?? null : null,
+          publicProjectionExists: finalProjection.exists(),
+          persistentRecords: [
+            finalData ? `${productDocument.path} (soft-deleted)` : null,
+            finalSlug.exists() ? `${slugDocument.path} (reserved)` : null
+          ].filter(Boolean)
+        };
+        reportDiagnosticStage(report, "verify-cleanup-state", "success", resultPaths, []);
+      } catch (error) {
+        reportDiagnosticStage(report, "verify-cleanup-state", "failure", resultPaths, [], error);
+      }
+    }
+  }
+
+  return report;
 }
 
 /** Soft delete only; the slug remains reserved for a possible restore. */
