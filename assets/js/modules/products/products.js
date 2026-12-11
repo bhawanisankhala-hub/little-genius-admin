@@ -7,7 +7,7 @@ import {
   setProductStatus,
   softDeleteProduct
 } from "../../services/products.js";
-import { getCategoriesByIds } from "../../services/categories.js";
+import { getCategories, getCategoriesByIds } from "../../services/categories.js";
 import { notify } from "../../services/notifications.js";
 import { navigate } from "../../core/router.js";
 
@@ -130,9 +130,11 @@ function syncSortControls(page, state) {
   sortBy.disabled = locked;
   direction.disabled = locked;
   note.hidden = !locked;
-  note.textContent = state.searchTerm
-    ? "Name prefix search is ordered by product name."
-    : "Deleted products are ordered by deletion date.";
+  note.textContent = state.status === "Deleted"
+    ? state.searchTerm
+      ? "Deleted products are ordered by deletion date, then name."
+      : "Deleted products are ordered by deletion date."
+    : "Name prefix search is ordered by product name.";
 }
 
 async function loadProducts(root, page, state) {
@@ -155,6 +157,7 @@ async function loadProducts(root, page, state) {
   try {
     const result = await getProductsPage({
       status: state.status,
+      categoryId: state.categoryId,
       pageSize: state.pageSize,
       cursor: state.cursors[state.pageIndex] || null,
       searchTerm: state.searchTerm,
@@ -193,6 +196,31 @@ async function loadProducts(root, page, state) {
     error.querySelector("span").textContent = loadError.message || "Unable to load products.";
     error.hidden = false;
     summary.textContent = "Products could not be loaded.";
+  }
+}
+
+async function loadCategoryFilters(root, page, state) {
+  const requestId = ++state.categoryRequestId;
+  const select = page.querySelector("#products-category-filter");
+  const error = page.querySelector("#products-category-error");
+  error.hidden = true;
+  select.disabled = true;
+  try {
+    const categories = await getCategories();
+    if (requestId !== state.categoryRequestId || !isCurrentView(root, page, state)) return;
+    const options = categories
+      .slice()
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "en"))
+      .map((category) => `<option value="${escapeHTML(category.categoryId)}">${escapeHTML(category.name || "Unnamed category")}${category.nameHi ? ` (${escapeHTML(category.nameHi)})` : ""}${category.status === "Inactive" ? " (Inactive)" : ""}</option>`)
+      .join("");
+    select.innerHTML = `<option value="All">All categories</option>${options}`;
+    select.value = categories.some((item) => item.categoryId === state.categoryId) ? state.categoryId : "All";
+    state.categoryId = select.value;
+    select.disabled = false;
+  } catch (loadError) {
+    if (requestId !== state.categoryRequestId || !isCurrentView(root, page, state)) return;
+    error.querySelector("span").textContent = loadError.message || "Categories could not be loaded.";
+    error.hidden = false;
   }
 }
 
@@ -455,6 +483,12 @@ function attachEvents(root, page, state) {
   });
   page.querySelector("#products-retry").addEventListener("click", () => loadProducts(root, page, state));
   page.querySelector("#products-summary-retry").addEventListener("click", () => loadSummary(root, page, state));
+  page.querySelector("#products-category-retry").addEventListener("click", () => loadCategoryFilters(root, page, state));
+  page.querySelector("#products-category-filter").addEventListener("change", (event) => {
+    state.categoryId = event.target.value;
+    resetPagination(state);
+    loadProducts(root, page, state);
+  });
   page.querySelector("#products-add").addEventListener("click", () => navigate("/products/new"));
   page.querySelector("#products-previous").addEventListener("click", () => {
     if (state.pageIndex === 0) return;
@@ -507,7 +541,28 @@ function attachEvents(root, page, state) {
   });
 
   page.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeRowMenu(page);
+    const menu = page.querySelector("#products-row-menu");
+    if (event.key === "Escape" && menu && !menu.hidden) {
+      const productId = menu.dataset.productId;
+      const trigger = [...page.querySelectorAll("[data-product-menu-trigger]")]
+        .find((button) => button.dataset.productId === productId);
+      closeRowMenu(page);
+      trigger?.focus();
+      return;
+    }
+    if (!menu || menu.hidden || !event.target.closest("#products-row-menu")) return;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const index = items.indexOf(event.target.closest('[role="menuitem"]'));
+    if (index < 0 || !items.length) return;
+    let nextIndex = null;
+    if (event.key === "ArrowDown") nextIndex = (index + 1) % items.length;
+    if (event.key === "ArrowUp") nextIndex = (index - 1 + items.length) % items.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = items.length - 1;
+    if (nextIndex !== null) {
+      event.preventDefault();
+      items[nextIndex].focus();
+    }
   });
   attachStatusDialog(root, page, state);
 }
@@ -519,6 +574,7 @@ export async function renderProducts() {
   const state = {
     viewId: ++pageSequence,
     status: "All",
+    categoryId: "All",
     pageSize: 20,
     pageIndex: 0,
     cursors: [null],
@@ -528,6 +584,7 @@ export async function renderProducts() {
     sortDirection: "desc",
     listRequestId: 0,
     summaryRequestId: 0,
+    categoryRequestId: 0,
     products: new Map(),
     busyProducts: new Set(),
     statusProduct: null,
@@ -578,6 +635,11 @@ export async function renderProducts() {
           `).join("")}
         </div>
         <div class="products-toolbar-controls">
+          <label class="products-category-control">Category
+            <select id="products-category-filter" aria-label="Filter products by category" disabled>
+              <option value="All">Loading categories…</option>
+            </select>
+          </label>
           <div class="orders-sorting products-sort-controls">
           <label>Sort by
             <select id="products-sort">
@@ -592,6 +654,9 @@ export async function renderProducts() {
           </label>
           <button type="button" id="products-refresh" class="btn-secondary">↻ Refresh</button>
           </div>
+        </div>
+        <div id="products-category-error" class="customers-error products-category-error" role="alert" hidden>
+          <span></span> <button type="button" id="products-category-retry" class="btn-secondary">Retry categories</button>
         </div>
         <p id="products-sort-note" class="orders-sort-note" hidden></p>
         <p class="products-search-note">Name search is case-sensitive and matches product-name prefixes.</p>
@@ -641,6 +706,7 @@ export async function renderProducts() {
   syncSortControls(page, state);
   await Promise.all([
     loadProducts(root, page, state),
-    loadSummary(root, page, state)
+    loadSummary(root, page, state),
+    loadCategoryFilters(root, page, state)
   ]);
 }

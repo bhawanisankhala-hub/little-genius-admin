@@ -4,6 +4,45 @@
    CLEANED COMPONENT STYLES
 ========================================= */
 
+.products-page .products-category-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.products-page .products-category-control select {
+  min-width: 190px;
+  min-height: 40px;
+  padding: 8px 34px 8px 12px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.products-page .products-category-control select:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
+  outline-offset: 2px;
+}
+
+.product-detail-private-value {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.product-detail-private-value code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 7px 10px;
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
 /* =========================================
    1. REUSABLE COMPONENTS
 ========================================= */

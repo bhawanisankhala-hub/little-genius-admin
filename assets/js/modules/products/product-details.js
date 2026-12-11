@@ -1,5 +1,5 @@
 import { getCategoriesByIds } from "../../services/categories.js";
-import { getProduct } from "../../services/products.js";
+import { getPrivateDriveFile, getProduct } from "../../services/products.js";
 import { navigate } from "../../core/router.js";
 
 let detailsSequence = 0;
@@ -70,6 +70,8 @@ function renderProduct(page, product, categoryMap) {
   const price = typeof product.sellingPrice === "number"
     ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(product.sellingPrice)
     : "—";
+  const driveFileId = page.dataset.privateDriveFileId || "";
+  const privateFileReadFailed = page.dataset.privateFileReadFailed === "true";
 
   page.querySelector("[data-product-details-content]").innerHTML = `
     <nav class="product-page-navigation" aria-label="Product navigation">
@@ -141,6 +143,12 @@ function renderProduct(page, product, categoryMap) {
         ${renderField("Updated by", display(product.updatedBy))}
         ${renderField("Schema version", display(product.schemaVersion))}
       </dl>
+    </section>
+
+    <section class="product-form-card product-detail-card product-detail-private" aria-labelledby="product-detail-private-file">
+      <div class="product-detail-section-heading"><div><p class="product-detail-eyebrow">Admin only</p><h2 id="product-detail-private-file">Private Google Drive file</h2></div></div>
+      <p class="product-detail-private-value">${privateFileReadFailed ? "Private Drive metadata could not be loaded." : driveFileId ? `<code>${escapeHTML(driveFileId)}</code>` : "No private Drive File ID saved."}</p>
+      <p class="product-detail-muted">Stored separately from the public product projection.</p>
     </section>`;
 
   page.querySelector("[data-product-edit]")?.addEventListener("click", () => navigate(`/products/${encodeURIComponent(product.productId)}/edit`));
@@ -173,12 +181,15 @@ export async function renderProductDetails(productId) {
       const product = await getProduct(productId);
       if (!root.contains(page) || requestId !== detailsSequence) return;
       if (!product) throw new Error("Product not found.");
-      let categoryMap = new Map();
-      try {
-        categoryMap = await getCategoriesByIds(Array.isArray(product.categoryIds) ? product.categoryIds : []);
-      } catch {
-        // Keep product information visible with unavailable-category labels.
-      }
+      const [categoryResult, privateFileResult] = await Promise.allSettled([
+        getCategoriesByIds(Array.isArray(product.categoryIds) ? product.categoryIds : []),
+        getPrivateDriveFile(productId)
+      ]);
+      const categoryMap = categoryResult.status === "fulfilled" ? categoryResult.value : new Map();
+      page.dataset.privateDriveFileId = privateFileResult.status === "fulfilled"
+        ? privateFileResult.value?.driveFileId || ""
+        : "";
+      page.dataset.privateFileReadFailed = String(privateFileResult.status === "rejected");
       if (!root.contains(page) || requestId !== detailsSequence) return;
       renderProduct(page, product, categoryMap);
       loading.hidden = true;

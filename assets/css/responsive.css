@@ -241,6 +241,17 @@ textarea {
     width: 100%;
   }
 
+  .products-page .products-category-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .products-page .products-category-control select {
+    flex: 1;
+    min-width: 0;
+    max-width: 70%;
+  }
+
   .products-page .products-sort-controls {
     width: 100%;
     align-items: stretch;
