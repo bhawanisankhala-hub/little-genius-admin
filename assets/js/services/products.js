@@ -578,7 +578,7 @@ export async function setProductStatus(productId, nextStatus, scheduledPublishAt
     const transitions = {
       Draft: new Set(["Published", "Scheduled", "Inactive"]),
       Scheduled: new Set(["Published", "Scheduled", "Draft", "Inactive"]),
-      Published: new Set(["Inactive"]),
+      Published: new Set(["Draft", "Inactive"]),
       Inactive: new Set(["Published", "Draft", "Scheduled"])
     };
     if (nextStatus !== current.status && !transitions[current.status]?.has(nextStatus)) {
