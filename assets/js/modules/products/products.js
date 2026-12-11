@@ -291,7 +291,7 @@ function statusChoices(product) {
   const transitions = {
     Draft: ["Published", "Scheduled", "Inactive"],
     Scheduled: ["Published", "Scheduled", "Draft", "Inactive"],
-    Published: ["Inactive"],
+    Published: ["Draft", "Inactive"],
     Inactive: ["Published", "Draft", "Scheduled"]
   };
   return transitions[product.status] || [];
@@ -299,10 +299,7 @@ function statusChoices(product) {
 
 function openStatusDialog(page, state, product) {
   closeRowMenu(page);
-  if ((Number(product.couponRestrictionCount) || 0) > 0) {
-    notify.warning("Product must remain Published", `This product is assigned to ${product.couponRestrictionCount} coupon(s). Remove those coupon selections before changing its status.`);
-    return;
-  }
+  const hasCouponRestrictions = (Number(product.couponRestrictionCount) || 0) > 0;
   const dialog = page.querySelector("#product-status-dialog");
   const select = dialog.querySelector("[name=\"nextStatus\"]");
   const dateInput = dialog.querySelector("[name=\"scheduledPublishAt\"]");
@@ -312,7 +309,10 @@ function openStatusDialog(page, state, product) {
   dateInput.value = product.status === "Scheduled" ? localDateTimeValue(product.scheduledPublishAt) : "";
   scheduleField.hidden = select.value !== "Scheduled";
   dateInput.required = select.value === "Scheduled";
-  error.hidden = true;
+  error.textContent = hasCouponRestrictions
+    ? `This product is assigned to ${product.couponRestrictionCount} coupon(s). Remove those coupon selections before changing its status.`
+    : "";
+  error.hidden = !hasCouponRestrictions;
   state.statusProduct = product;
   dialog.querySelector("[data-status-context]").textContent = `“${product.name}” is currently ${product.status}. Confirm the selected status change below.`;
   if (!dialog.open) dialog.showModal();
