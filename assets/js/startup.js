@@ -29,9 +29,7 @@ try {
   window.addEventListener("unhandledrejection", (event) => { if (!ready) window.__lgShowStartupFailure(event.reason?.message || "An initialization request failed."); });
 })();
 
-const localFirebase = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-  && !window.__LG_ADMIN_API_URL__;
-if (localFirebase) document.getElementById("commerce-styles").disabled = true;
-import(localFirebase ? "./app.js" : "./commerce-app.js").catch(error => {
+document.getElementById("commerce-styles").disabled = true;
+import("./app.js").catch(error => {
   window.__lgShowStartupFailure(error.message);
 });
