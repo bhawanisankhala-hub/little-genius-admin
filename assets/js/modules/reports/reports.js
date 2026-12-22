@@ -11,7 +11,7 @@ const RANGE_OPTIONS = [
   ["30days", "Last 30 Days"], ["thisMonth", "This Month"], ["lastMonth", "Last Month"],
   ["thisYear", "This Year"], ["allTime", "All Time"], ["custom", "Custom Date Range"]
 ];
-const TABS = ["Overview", "Revenue", "Orders", "Products", "Customers", "Payments"];
+const TABS = ["Overview", "Revenue", "Orders", "Customers", "Payments"];
 const ORDER_STATUSES = ["Pending", "Confirmed", "Completed", "Cancelled"];
 const PAYMENT_STATUSES = ["Pending", "Success", "Failed"];
 const PAGE_SIZE = 20;
@@ -77,7 +77,7 @@ async function loadReports(root, refresh = false) {
 function render(root) {
   root.innerHTML = `<main class="admin-content reports-page">
     <header class="reports-header page-header">
-      <div><p class="reports-eyebrow">BUSINESS INSIGHTS</p><h1>Reports &amp; Analytics</h1><p>Track orders, verified payments and product performance from recorded store data.</p></div>
+      <div><p class="reports-eyebrow">BUSINESS INSIGHTS</p><h1>Reports &amp; Analytics</h1><p>Track orders, verified payments and customer activity from recorded store data.</p></div>
       <button type="button" class="btn btn-secondary" data-report-refresh ${state.loading ? "disabled" : ""}>Refresh data</button>
     </header>
     <form class="reports-filter card" data-report-filter>
@@ -101,7 +101,6 @@ function renderBody() {
   switch (state.activeTab) {
     case "Revenue": return renderRevenue(current, previous);
     case "Orders": return renderOrders(current, previous);
-    case "Products": return renderProducts(current);
     case "Customers": return renderCustomers(current, previous, state.data);
     case "Payments": return renderPayments(current, previous);
     default: return renderOverview(current, previous, state.data);
@@ -142,13 +141,8 @@ function summarize(period) {
   const amountsComplete = duplicatePaymentIds === 0 && paidOrders.every((order) => order.amount !== null && order.amount >= 0 && order.currency === "INR");
   const revenue = amountsComplete ? paidOrders.reduce((sum, order) => sum + order.amount, 0) : null;
   const averageOrderValue = revenue === null || !paidOrders.length ? null : revenue / paidOrders.length;
-  const products = new Map();
-  let productSnapshotsComplete = duplicatePaymentIds === 0;
-  let unitsSold = 0;
-  let productRevenue = 0;
-  let unlinkedPurchases = 0;
-  let invalidLineValue = false;
   let lifecycleConflicts = 0;
+  let unlinkedPurchases = 0;
   const customers = new Map();
 
   for (const order of paidOrders) {
@@ -170,26 +164,6 @@ function summarize(period) {
       customers.set(order.customerId, customer);
     }
 
-    if (!Array.isArray(order.items) || order.currency !== "INR") {
-      productSnapshotsComplete = false;
-      continue;
-    }
-    for (const item of order.items) {
-      if (!item.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || item.totalPrice === null || item.totalPrice < 0 || item.sellingPrice === null || item.sellingPrice < 0) {
-        productSnapshotsComplete = false;
-        invalidLineValue = true;
-        continue;
-      }
-      const product = products.get(item.productId) || {
-        id: item.productId, name: item.name || item.productId, units: 0, revenue: 0, priceWeighted: 0
-      };
-      product.units += item.quantity;
-      product.revenue += item.totalPrice;
-      product.priceWeighted += item.sellingPrice * item.quantity;
-      unitsSold += item.quantity;
-      productRevenue += item.totalPrice;
-      products.set(item.productId, product);
-    }
   }
 
   const supportedMethods = ["UPI", "Card", "Netbanking"];
@@ -212,8 +186,7 @@ function summarize(period) {
 
   return {
     orders, paidOrders, totalOrders, statusCounts, paymentCounts, unknownOrderStatuses, unknownPaymentStatuses, revenue, amountsComplete,
-    successfulPayments: duplicatePaymentIds ? null : paidOrders.length, duplicatePaymentIds, averageOrderValue, products: [...products.values()],
-    productSnapshotsComplete, invalidLineValue, unitsSold, productRevenue, customers: customerList,
+    successfulPayments: duplicatePaymentIds ? null : paidOrders.length, duplicatePaymentIds, averageOrderValue, customers: customerList,
     unlinkedPurchases, customerAverageSpend, methodCounts, successfulMethodCounts, successfulMethodRevenue, methodNotRecorded, lifecycleConflicts,
     paymentDateMissing: orders.filter((order) => order.paymentStatus === "Success" && !order.paidAt).length,
     newCustomers: period.newCustomers, customerRecords: period.customers, bounds: period.bounds
@@ -229,13 +202,11 @@ function renderOverview(current, previous, data) {
     metric("Cancelled Orders", current.statusCounts.Cancelled, "number", previous?.statusCounts.Cancelled, false, "Order status: Cancelled"),
     metric("Average Order Value", current.averageOrderValue, "currency", previous?.averageOrderValue, true, "Successful payments only"),
     metric("Total Customers", current.newCustomers, "number", previous?.newCustomers, true, "Customer records created in the selected period"),
-    metric("Products Sold", current.productSnapshotsComplete ? current.unitsSold : null, "number", previous?.productSnapshotsComplete ? previous.unitsSold : null, true, "Units from successful order snapshots")
   ].join("");
   return `<div class="reports-section-stack"><div class="reports-metrics-grid">${metrics}</div>
     <div class="reports-chart-grid"><section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Sales trend</h2><p>Revenue by paid date and orders by order date, in India time.</p></div></div>${renderTrendChart(current)}</section>
       <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Latest orders</h2><p>Most recently created order records.</p></div><a class="btn btn-secondary btn-sm" href="#/orders" data-link>View orders</a></div>${renderRecentOrders(current.orders)}</section></div>
-    <div class="reports-chart-grid"><section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Top products</h2><p>Ranked using successful order product snapshots.</p></div></div>${current.productSnapshotsComplete ? renderBars(current.products.slice().sort((a,b) => b.units-a.units).slice(0,5).map((p) => [p.name, p.units, numberFormat.format(p.units)]), "units") : `<div class="reports-inline-empty">Ranking unavailable because successful order snapshots are incomplete.</div>`}</section>
-      <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Latest customer records</h2><p>Recent records with a stored creation date.</p></div><a class="btn btn-secondary btn-sm" href="#/customers" data-link>View customers</a></div>${renderCustomerActivity(data.latestCustomers)}</section></div>
+    <div class="reports-chart-grid">      <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Latest customer records</h2><p>Recent records with a stored creation date.</p></div><a class="btn btn-secondary btn-sm" href="#/customers" data-link>View customers</a></div>${renderCustomerActivity(data.latestCustomers)}</section></div>
     ${dataWarnings(current)}</div>`;
 }
 
@@ -268,21 +239,6 @@ function renderOrders(current, previous) {
     <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Orders by payment method</h2><p>Payment methods recorded on orders in this period.</p></div></div>${renderMethodBars(current, "orders")}</section>
     <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Average order value trend</h2><p>Successful paid orders grouped by paid date.</p></div></div>${renderTrendChart(current, "aov")}</section></div>
     ${renderTablePanel("Orders Report", ["Order ID", "Order Date", "Customer", "Order Amount", "Payment Method", "Payment Status", "Order Status"], rows, "orders")}${dataWarnings(current)}</div>`;
-}
-
-function renderProducts(current, previous) {
-  const unitRank = current.products.slice().sort((a,b) => b.units-a.units || b.revenue-a.revenue).slice(0,10);
-  const revenueRank = current.products.slice().sort((a,b) => b.revenue-a.revenue || b.units-a.units).slice(0,10);
-  const rows = current.products.slice().sort((a,b) => b.revenue-a.revenue).map((product) => [product.name, product.id, current.duplicatePaymentIds ? "Unavailable" : numberFormat.format(product.units), current.duplicatePaymentIds ? "Unavailable" : currencyFormat.format(product.revenue), current.duplicatePaymentIds ? "Unavailable" : currencyFormat.format(product.priceWeighted / product.units)]);
-  return `<div class="reports-section-stack"><div class="reports-metrics-grid reports-metrics-grid--three">
-    ${metric("Total Units Sold", current.productSnapshotsComplete ? current.unitsSold : null, "number", previous ? (previous.productSnapshotsComplete ? previous.unitsSold : null) : null, true, "Successful sales with valid item snapshots")}
-    ${metric("Product Revenue", current.productSnapshotsComplete ? current.productRevenue : null, "currency", previous ? (previous.productSnapshotsComplete ? previous.productRevenue : null) : null, true, "Sum of historical line totals before order-level discounts")}
-    ${metric("Products with Recorded Sales", current.products.length, "number", previous?.products.length, true, "Distinct product IDs in successful snapshots")}</div>
-    <div class="reports-chart-grid"><section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Top products by units</h2><p>Top 10 from historical order snapshots.</p></div></div>${current.productSnapshotsComplete ? renderBars(unitRank.map((p) => [p.name, p.units, numberFormat.format(p.units)]), "units") : `<div class="reports-inline-empty">Ranking unavailable because successful order snapshots are incomplete.</div>`}</section>
-    <section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Top products by revenue</h2><p>Snapshot line totals; order-level coupon discounts are not allocated to items.</p></div></div>${current.productSnapshotsComplete ? renderBars(revenueRank.map((p) => [p.name, p.revenue, currencyFormat.format(p.revenue)]), "revenue") : `<div class="reports-inline-empty">Ranking unavailable because successful order snapshots are incomplete.</div>`}</section></div>
-    ${previous ? `<section class="card reports-panel"><div class="reports-panel-heading"><div><h2>Product sales comparison</h2><p>Top products in the current period compared with the previous equal-length period.</p></div></div>${renderProductComparison(current, previous)}</section>` : ""}
-    ${renderTablePanel("Product Performance Report", ["Product Name", "Product ID", "Units Sold", "Revenue", "Average Selling Price"], rows, "products")}
-    <p class="reports-data-note">Average selling price is weighted from each order snapshot's sellingPrice and quantity. Current catalogue prices are not used.</p>${dataWarnings(current)}</div>`;
 }
 
 function renderCustomers(current, previous, data) {
@@ -399,19 +355,6 @@ function renderMethodBars(summary, mode = "revenue") {
   return renderBars(methods, "payments");
 }
 
-function renderProductComparison(current, previous) {
-  if (!current.productSnapshotsComplete || !previous.productSnapshotsComplete) return `<div class="reports-inline-empty">Product comparison unavailable because a period contains incomplete product snapshots.</div>`;
-  const previousProducts = new Map(previous.products.map((product) => [product.id, product]));
-  const rows = current.products.slice().sort((a, b) => b.units - a.units).slice(0, 5).map((product) => {
-    const older = previousProducts.get(product.id);
-    const before = older?.units || 0;
-    return { name: product.name, current: product.units, previous: before };
-  });
-  if (!rows.length) return `<div class="reports-inline-empty">No products sold in the current period.</div>`;
-  const max = Math.max(1, ...rows.flatMap((row) => [row.current, row.previous]));
-  return `<div class="reports-product-comparison">${rows.map((row) => `<div><span>${esc(row.name)}</span><small>${numberFormat.format(row.current)} current · ${numberFormat.format(row.previous)} previous</small><i><b style="width:${row.current / max * 100}%"></b><em style="width:${row.previous / max * 100}%"></em></i></div>`).join("")}<p><span class="reports-legend-dot current"></span>Current <span class="reports-legend-dot previous"></span>Previous</p></div>`;
-}
-
 function customerTrend(summary) {
   const grouped = new Map();
   const start = summary.bounds?.startDay;
@@ -454,11 +397,10 @@ function renderCustomerActivity(customers) {
 function dataWarnings(summary) {
   const notices = [];
   if (!summary.amountsComplete) notices.push("Some successful orders have a missing, invalid or non-INR total. Revenue and average order value are unavailable rather than estimated.");
-  if (!summary.productSnapshotsComplete) notices.push("Some successful orders have incomplete product snapshots. Product totals may be incomplete; missing values were not reconstructed from current catalogue prices.");
   if (summary.paymentDateMissing) notices.push(`${numberFormat.format(summary.paymentDateMissing)} successful order(s) in the order-date selection have no paidAt timestamp. They cannot be assigned to a date-filtered paid period; All Time can still count their recorded successful status and order amount.`);
   if (summary.methodNotRecorded) notices.push(`${numberFormat.format(summary.methodNotRecorded)} order(s) have no supported payment method recorded. Method breakdowns include only UPI, Card and Netbanking.`);
-  if (summary.duplicatePaymentIds) notices.push(`${numberFormat.format(summary.duplicatePaymentIds)} payment ID(s) are attached to more than one successful order. Payment, product and customer totals affected by this ambiguity are shown as unavailable rather than double-counted.`);
-  if (summary.lifecycleConflicts) notices.push(`${numberFormat.format(summary.lifecycleConflicts)} order(s) are both Cancelled and payment Success, which conflicts with the documented order lifecycle. Their verified payment remains in payment revenue; their products and customer purchases are excluded from sales analytics.`);
+  if (summary.duplicatePaymentIds) notices.push(`${numberFormat.format(summary.duplicatePaymentIds)} payment ID(s) are attached to more than one successful order. Payment and customer totals affected by this ambiguity are shown as unavailable rather than double-counted.`);
+  if (summary.lifecycleConflicts) notices.push(`${numberFormat.format(summary.lifecycleConflicts)} order(s) are both Cancelled and payment Success, which conflicts with the documented order lifecycle. Their verified payment remains in payment revenue; their customer purchases are excluded from sales analytics.`);
   if (summary.unknownOrderStatuses) notices.push(`${numberFormat.format(summary.unknownOrderStatuses)} order(s) have an unrecognized order status and are not included in named status counts.`);
   if (summary.unknownPaymentStatuses) notices.push(`${numberFormat.format(summary.unknownPaymentStatuses)} order(s) have an unrecognized payment status and are not included in named payment counts.`);
   return notices.length ? `<aside class="reports-data-warning" role="status">${notices.map((notice) => `<p>${esc(notice)}</p>`).join("")}</aside>` : "";
@@ -516,7 +458,6 @@ function exportReport(key) {
   const rowsByKey = {
     revenue: { headers: ["Order ID", "Paid Date", "Order Status", "Payment Method", "Amount INR"], rows: current.paidOrders.map((o) => [o.orderId, csvDate(o.paidAt), o.orderStatus, o.paymentMethod || "Not recorded", validINRAmount(o) ? o.amount : "Unavailable"]) },
     orders: { headers: ["Order ID", "Order Date", "Customer", "Order Amount INR", "Payment Method", "Payment Status", "Order Status"], rows: current.orders.map((o) => [o.orderId, csvDate(o.orderDate), o.customerName || "Not recorded", validINRAmount(o) ? o.amount : "Unavailable", o.paymentMethod || "Not recorded", o.paymentStatus, o.orderStatus]) },
-    products: { headers: ["Product Name", "Product ID", "Units Sold", "Snapshot Line Revenue INR", "Average Selling Price INR"], rows: [...(current.productSnapshotsComplete ? [] : [["WARNING: incomplete product/payment data; totals are unavailable or partial", "", "", "", ""]]), ...current.products.map((p) => [p.name, p.id, current.duplicatePaymentIds ? "Unavailable" : p.units, current.duplicatePaymentIds ? "Unavailable" : p.revenue, current.duplicatePaymentIds ? "Unavailable" : p.priceWeighted / p.units])] },
     customers: { headers: ["Customer Name", "Email", "Successful Orders in Period", "Spent INR", "First Paid Date", "Last Paid Date"], rows: current.customers.map((c) => [c.name || "Not recorded", c.email || "Not recorded", c.orders, c.spendComplete ? c.spend : "Unavailable", csvDate(c.firstPaidAt), csvDate(c.lastPaidAt)]) },
     payments: { headers: ["Order ID", "Order Date", "Payment Method", "Payment Status", "Order Status", "Amount INR"], rows: current.orders.map((o) => [o.orderId, csvDate(o.orderDate), o.paymentMethod || "Not recorded", o.paymentStatus, o.orderStatus, o.paymentStatus === "Success" ? (validINRAmount(o) ? o.amount : "Unavailable") : ""]) }
   };

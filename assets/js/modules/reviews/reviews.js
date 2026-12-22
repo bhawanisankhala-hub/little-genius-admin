@@ -1,4 +1,4 @@
-import { getReviewAudit, getReviewDetails, getReviewMetrics, getReviewsPage, moderateReview } from "../../services/reviews.js";
+import { getReviewAudit, getReviewDetails, getReviewMetrics, getReviewsPage, moderateReview, reconcilePublicReviews } from "../../services/reviews.js";
 import { navigate } from "../../core/router.js";
 import { getState } from "../../core/state.js";
 import { notify } from "../../services/notifications.js";
@@ -53,7 +53,7 @@ function metricFailuresHtml(metrics) {
 
 function rowHtml(r) {
   const rev = `data-id="${esc(r.reviewId)}" data-revision="${r.revision}"`;
-  return `<tr><td><strong>${esc(r.customerName)}</strong></td><td><span>${esc(r.productName)}</span><small class="review-secondary">${esc(r.productId)}</small></td><td><span class="review-rating" aria-label="${r.rating} of 5 stars">${"★".repeat(r.rating)}${"☆".repeat(5-r.rating)}</span></td><td><p class="review-message-preview">${esc(r.message)}</p></td><td>${esc(dateText(r.createdAt))}</td><td>${badge(r.status)}</td><td><div class="review-row-actions"><button class="btn-secondary btn-sm" data-action="view" ${rev}>View</button><button class="btn-secondary btn-sm" data-action="edit" ${rev}>Edit</button>${r.status !== "Approved" ? `<button class="btn-primary btn-sm" data-action="approve" ${rev}>Approve</button>` : ""}${r.status !== "Rejected" ? `<button class="btn-secondary btn-sm" data-action="reject" ${rev}>Reject</button>` : ""}<button class="btn-danger btn-sm" data-action="delete" ${rev}>Soft delete</button></div></td></tr>`;
+  return `<tr><td><strong>${esc(r.customerName)}</strong></td><td><span class="review-rating" aria-label="${r.rating} of 5 stars">${"★".repeat(r.rating)}${"☆".repeat(5-r.rating)}</span></td><td><p class="review-message-preview">${esc(r.message)}</p></td><td>${esc(dateText(r.createdAt))}</td><td>${badge(r.status)}</td><td><div class="review-row-actions"><button class="btn-secondary btn-sm" data-action="view" ${rev}>View</button><button class="btn-secondary btn-sm" data-action="edit" ${rev}>Edit</button>${r.status !== "Approved" ? `<button class="btn-primary btn-sm" data-action="approve" ${rev}>Approve</button>` : ""}${r.status !== "Rejected" ? `<button class="btn-secondary btn-sm" data-action="reject" ${rev}>Reject</button>` : ""}<button class="btn-danger btn-sm" data-action="delete" ${rev}>Soft delete</button></div></td></tr>`;
 }
 
 function pageHtml(s) {
@@ -62,13 +62,13 @@ function pageHtml(s) {
     ? `<div class="reviews-error-card" role="alert"><strong>Reviews could not be loaded</strong><p>${esc(s.error)}</p><button class="btn-secondary btn-sm" data-retry>Retry</button></div>`
     : s.loading ? `<div class="reviews-loading" role="status">Loading reviews…</div>`
       : s.page?.reviews.length
-        ? `<div class="table-wrapper reviews-table-wrapper"><table class="data-table reviews-table"><thead><tr><th>Customer</th><th>Product</th><th>Rating</th><th>Review</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>${s.page.reviews.map(rowHtml).join("")}</tbody></table></div><footer class="reviews-pagination"><span>Page ${s.index + 1}${s.page.hasMore ? " · more results" : " · end"}</span><div><button class="btn-secondary btn-sm" data-prev ${s.index === 0 ? "disabled" : ""}>Previous</button><button class="btn-secondary btn-sm" data-next ${!s.page.hasMore ? "disabled" : ""}>Next</button></div></footer>`
+        ? `<div class="table-wrapper reviews-table-wrapper"><table class="data-table reviews-table"><thead><tr><th>Customer</th><th>Rating</th><th>Review</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>${s.page.reviews.map(rowHtml).join("")}</tbody></table></div><footer class="reviews-pagination"><span>Page ${s.index + 1}${s.page.hasMore ? " · more results" : " · end"}</span><div><button class="btn-secondary btn-sm" data-prev ${s.index === 0 ? "disabled" : ""}>Previous</button><button class="btn-secondary btn-sm" data-next ${!s.page.hasMore ? "disabled" : ""}>Next</button></div></footer>`
         : `<div class="review-empty-state"><span class="review-empty-icon" aria-hidden="true">☆</span><h3>${f.status === "All" && f.rating === "All" && !f.search ? "No reviews yet" : "No reviews match these filters"}</h3><p>${f.status === "All" && f.rating === "All" && !f.search ? "Reviews appear after a trusted service verifies an eligible purchase. This admin panel does not create reviews or verify purchases." : "Try changing the search or filters."}</p></div>`;
-  return `<main class="reviews-page"><header class="page-header reviews-heading"><div><p class="reviews-eyebrow">CUSTOMER EXPERIENCE</p><h1>Reviews</h1><p>Review customer feedback and manage moderation.</p></div></header>
+  return `<main class="reviews-page"><header class="page-header reviews-heading"><div><p class="reviews-eyebrow">CUSTOMER EXPERIENCE</p><h1>Reviews</h1><p>Review customer feedback and manage moderation.</p></div><button class="btn-secondary btn-sm" type="button" data-reconcile-public>Sync approved public reviews</button></header>
     ${s.metricsError ? `<div class="reviews-error-card" role="alert"><strong>Metrics unavailable</strong><p>${esc(s.metricsError)}</p><button class="btn-secondary btn-sm" data-retry-metrics>Retry metrics</button></div>` : s.metrics ? `${metricFailuresHtml(s.metrics)}<section class="reviews-metrics-grid" aria-label="Review summary">${metricsHtml(s.metrics)}</section>` : `<div class="reviews-loading">Loading review metrics&hellip;</div>`}
      <section class="reviews-list-card card"><div class="reviews-list-heading"><div><h2>Review inbox</h2><p>Every moderation action is retained in the audit history.</p></div></div>
     <div class="reviews-status-tabs" role="group" aria-label="Filter reviews by status">${[["All","total"],["Pending","pending"],["Approved","approved"],["Rejected","rejected"]].map(([label,key])=>`<button type="button" aria-pressed="${f.status===label}" class="${f.status===label?"active":""}" data-status-tab="${label}">${label}<span>${s.metrics && !s.metrics.errors?.[key] ? esc(s.metrics[key] ?? "&mdash;") : "&mdash;"}</span></button>`).join("")}</div>
-    <form class="review-filter-form" data-filter><label class="review-search-field"><span>Search one word</span><input name="search" maxlength="80" value="${esc(f.search)}" placeholder="Name, product or review text"></label>
+    <form class="review-filter-form" data-filter><label class="review-search-field"><span>Search one word</span><input name="search" maxlength="80" value="${esc(f.search)}" placeholder="Name or review text"></label>
     <label><span>Rating</span><select name="rating"><option value="All">All</option>${[5,4,3,2,1].map(x => `<option value="${x}" ${String(f.rating)===String(x)?"selected":""}>${x} stars</option>`).join("")}</select></label>
     <label><span>Sort</span><select name="sort"><option value="newest" ${f.sort==="newest"?"selected":""}>Newest</option><option value="oldest" ${f.sort==="oldest"?"selected":""}>Oldest</option></select></label>
     <label><span>Rows</span><select name="pageSize">${[10,20,50,100].map(x => `<option value="${x}" ${f.pageSize===x?"selected":""}>${x}</option>`).join("")}</select></label>
@@ -100,6 +100,18 @@ function attachListEvents(root, s) {
   root.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b || !root.contains(b)) return;
+    if (b.hasAttribute("data-reconcile-public")) {
+      if (!window.confirm("Sync existing approved, verified reviews to the privacy-filtered public reviews collection? This changes public review projections only.")) return;
+      b.disabled = true;
+      try {
+        const count = await reconcilePublicReviews();
+        notify.success("Public reviews synchronized", `${count} approved review records checked.`);
+      } catch (err) {
+        notify.error("Public reviews were not synchronized", err.message);
+        b.disabled = false;
+      }
+      return;
+    }
     if (b.hasAttribute("data-status-tab")) { s.filters.status=b.dataset.statusTab; s.cursors=[null]; s.index=0; await load(root,s); return; }
     if (b.hasAttribute("data-clear")) { s.filters = { ...s.filters, search:"", status:"All", rating:"All" }; s.cursors=[null]; s.index=0; await load(root,s); return; }
     if (b.hasAttribute("data-retry")) { await load(root,s); return; }
@@ -110,7 +122,7 @@ function attachListEvents(root, s) {
     if (!action) return;
     if (action === "view") { await navigate(`/reviews/${encodeURIComponent(id)}`); return; }
     if (action === "edit") { await editDialog(root,s,id); return; }
-    if (action === "delete" && !window.confirm("Soft-delete this review? It will be removed from the approved projection and retained for audit.")) return;
+    if (action === "delete" && !window.confirm("Soft-delete this review? It will be retained with its audit history.")) return;
     b.disabled=true;
     try { await moderateReview(id, ({approve:"Approve",reject:"Reject",delete:"SoftDelete"})[action], null, Number(b.dataset.revision)); notify.success(({approve:"Review approved",reject:"Review rejected",delete:"Review soft-deleted"})[action],"Moderation and audit history saved."); await load(root,s,true); }
     catch (err) { notify.error("Review was not changed",err.message); b.disabled=false; }
@@ -122,7 +134,7 @@ async function editDialog(root, s, reviewId, supplied = null, onSaved = null) {
   let r=supplied;
   try { r ||= await getReviewDetails(reviewId); } catch(e) { notify.error("Review unavailable",e.message); return; }
   if (!r || r.deletedAt != null) { notify.error("Review unavailable","Deleted or missing reviews cannot be edited."); return; }
-  dialog.innerHTML=`<form class="review-dialog-form" data-edit><header><div><p class="reviews-eyebrow">MODERATION</p><h2 id="review-dialog-title">Edit review</h2></div><button type="button" data-close aria-label="Close">×</button></header><label>Customer display name<input name="customerName" maxlength="120" required value="${esc(r.customerName)}"></label><label>Rating<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}" ${n===r.rating?"selected":""}>${n} stars</option>`).join("")}</select></label><label>Review message<textarea name="message" maxlength="3000" rows="6" required>${esc(r.message)}</textarea></label><p>Purchase, product and verification fields cannot be edited.</p><footer><button type="button" class="btn-secondary" data-close>Cancel</button><button class="btn-primary">Save changes</button></footer><input type="hidden" name="revision" value="${r.revision}"></form>`;
+  dialog.innerHTML=`<form class="review-dialog-form" data-edit><header><div><p class="reviews-eyebrow">MODERATION</p><h2 id="review-dialog-title">Edit review</h2></div><button type="button" data-close aria-label="Close">×</button></header><label>Customer display name<input name="customerName" maxlength="120" required value="${esc(r.customerName)}"></label><label>Rating<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}" ${n===r.rating?"selected":""}>${n} stars</option>`).join("")}</select></label><label>Review message<textarea name="message" maxlength="3000" rows="6" required>${esc(r.message)}</textarea></label><p>Purchase and verification fields cannot be edited.</p><footer><button type="button" class="btn-secondary" data-close>Cancel</button><button class="btn-primary">Save changes</button></footer><input type="hidden" name="revision" value="${r.revision}"></form>`;
   dialog.showModal(); dialog.querySelectorAll("[data-close]").forEach(x=>x.onclick=()=>dialog.close());
   dialog.querySelector("form").onsubmit=async(e)=>{e.preventDefault();const f=e.currentTarget;const save=f.querySelector('[type="submit"],button:not([type])');save.disabled=true;try{await moderateReview(reviewId,"Edit",{customerName:f.elements.customerName.value,rating:Number(f.elements.rating.value),message:f.elements.message.value},Number(f.elements.revision.value));dialog.close();notify.success("Review updated","Edit and audit event saved.");if(onSaved) await onSaved(); else await load(root,s,true);}catch(err){notify.error("Review was not updated",err.message);save.disabled=false;}};
 }
@@ -136,8 +148,8 @@ export async function renderReviews() {
 function detailHtml(r,audits,auditError) {
   const isDeleted=r.deletedAt!=null;
   return `<main class="reviews-page"><header class="reviews-heading reviews-detail-heading"><a href="#/reviews" class="btn-secondary" data-link>← Back to Reviews</a><div><p class="reviews-eyebrow">REVIEW RECORD</p><h1>Review Details</h1><p>Review ID <code>${esc(r.reviewId)}</code></p></div></header>
-  <section class="review-detail-overview card"><div><span class="review-rating">${"★".repeat(r.rating)}${"☆".repeat(5-r.rating)}</span><h2>${esc(r.productName)}</h2><p>${esc(r.customerName)} · ${esc(dateText(r.createdAt))}</p></div><div>${badge(isDeleted?"Deleted":r.status)}<span class="badge ${r.verifiedPurchase===true?"badge-info":"badge-neutral"}">${r.verifiedPurchase===true?"Verified purchase":"Not verified"}</span></div></section>
-  <div class="review-detail-grid"><section class="card review-detail-card"><h2>Review</h2><p class="review-detail-message">${esc(r.message)}</p><dl><div><dt>Rating</dt><dd>${r.rating} / 5</dd></div><div><dt>Product ID</dt><dd><code>${esc(r.productId)}</code></dd></div><div><dt>Created</dt><dd>${esc(dateText(r.createdAt))}</dd></div><div><dt>Last updated</dt><dd>${esc(dateText(r.updatedAt))}</dd></div><div><dt>Revision</dt><dd>${r.revision}</dd></div></dl></section>
+  <section class="review-detail-overview card"><div><span class="review-rating">${"★".repeat(r.rating)}${"☆".repeat(5-r.rating)}</span><h2>${esc(r.customerName)}</h2><p>${esc(r.customerName)} · ${esc(dateText(r.createdAt))}</p></div><div>${badge(isDeleted?"Deleted":r.status)}<span class="badge ${r.verifiedPurchase===true?"badge-info":"badge-neutral"}">${r.verifiedPurchase===true?"Verified purchase":"Not verified"}</span></div></section>
+  <div class="review-detail-grid"><section class="card review-detail-card"><h2>Review</h2><p class="review-detail-message">${esc(r.message)}</p><dl><div><dt>Rating</dt><dd>${r.rating} / 5</dd></div><div><dt>Order ID</dt><dd><code>${esc(r.orderId)}</code></dd></div><div><dt>Created</dt><dd>${esc(dateText(r.createdAt))}</dd></div><div><dt>Last updated</dt><dd>${esc(dateText(r.updatedAt))}</dd></div><div><dt>Revision</dt><dd>${r.revision}</dd></div></dl></section>
   <section class="card review-detail-card"><h2>Moderation</h2>${isDeleted?`<p>Soft-deleted ${esc(dateText(r.deletedAt))}. Retained privately; editing is disabled.</p>`:`<div class="review-detail-actions"><button class="btn-secondary" data-detail="edit">Edit</button>${r.status!=="Approved"?'<button class="btn-primary" data-detail="approve">Approve</button>':""}${r.status!=="Rejected"?'<button class="btn-secondary" data-detail="reject">Reject</button>':""}<button class="btn-danger" data-detail="delete">Soft delete</button></div>`}</section>
   <section class="card review-detail-card review-audit-card"><h2>Audit history</h2>${auditError?`<p role="alert">${esc(auditError)}</p><button type="button" class="btn-secondary btn-sm" data-retry-audit>Retry audit history</button>`:audits.length?`<ol class="review-audit-list">${audits.map(a=>`<li><strong>${esc(a.action)} · ${esc(a.previousStatus||"—")} → ${esc(a.newStatus||"—")}</strong><p>${esc(dateText(a.changedAt))} · Admin ${esc(a.changedBy)}</p></li>`).join("")}</ol>`:"<p>No moderation events recorded.</p>"}</section></div><dialog class="review-dialog" data-dialog aria-labelledby="review-dialog-title"></dialog></main>`;
 }

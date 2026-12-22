@@ -19,22 +19,6 @@ const escapeHTML = (value) =>
     "'": "&#39;"
   })[char]);
 
-const safeImageUrl = (value) => {
-  if (!value) return "";
-
-  try {
-    const url = new URL(value, window.location.origin);
-
-    if (url.protocol === "https:" || url.protocol === "http:") {
-      return escapeHTML(url.href);
-    }
-  } catch {
-    return "";
-  }
-
-  return "";
-};
-
 const formatCurrency = (amount, currency = "INR") =>
   amount === null || amount === undefined || amount === "" || !Number.isFinite(Number(amount))
     ? "—"
@@ -118,85 +102,6 @@ function renderInfo(label, value) {
   `;
 }
 
-function renderProducts(order) {
-  const products = Array.isArray(order.products)
-    ? order.products.filter((product) => product && typeof product === "object")
-    : [];
-
-  if (!products.length) {
-    return `<p>No products found in this order.</p>`;
-  }
-
-  return `
-    <div class="order-products-table-wrapper">
-      <table class="orders-table">
-        <thead>
-          <tr>
-            <th>Product</th>
-            <th>Selling Price</th>
-            <th>Quantity</th>
-            <th>Page Count</th>
-            <th>File Format</th>
-            <th>Total</th>
-          </tr>
-        </thead>
-
-        <tbody>
-          ${products.map((product) => {
-            const imageUrl = safeImageUrl(product.mainImage);
-
-            return `
-              <tr>
-                <td>
-                  <div class="order-product-cell">
-                    ${
-                      imageUrl
-                        ? `<img
-                            src="${imageUrl}"
-                            alt="${escapeHTML(product.name)}"
-                            class="order-product-image"
-                            loading="lazy"
-                          >`
-                        : ""
-                    }
-
-                    <div>
-                      <strong>${escapeHTML(product.name)}</strong>
-                      <span>
-                        Product ID: ${escapeHTML(product.productId)}
-                      </span>
-                    </div>
-                  </div>
-                </td>
-
-                <td>
-                  ${escapeHTML(formatCurrency(
-                    product.sellingPrice,
-                    order.currency
-                  ))}
-                </td>
-
-                <td>${escapeHTML(product.quantity ?? "—")}</td>
-                <td>${escapeHTML(product.pageCount ?? "—")}</td>
-                <td>${escapeHTML(product.fileFormat || "—")}</td>
-
-                <td>
-                  <strong>
-                    ${escapeHTML(formatCurrency(
-                      product.totalPrice,
-                      order.currency
-                    ))}
-                  </strong>
-                </td>
-              </tr>
-            `;
-          }).join("")}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
 function renderOrder(order) {
   const customer = order.customerDetails || {};
   const currency = order.currency || "INR";
@@ -260,23 +165,7 @@ function renderOrder(order) {
         </div>
       </section>
 
-      <section class="order-detail-card">
-        <div class="order-detail-card-header">
-          <div>
-            <h2>Ordered Products</h2>
-            <p>
-              ${Array.isArray(order.products)
-                ? order.products.filter((product) => product && typeof product === "object").length
-                : 0}
-              products in this order
-            </p>
-          </div>
-        </div>
-
-        ${renderProducts(order)}
-      </section>
-
-      <section class="order-detail-card">
+<section class="order-detail-card">
         <h2>Payment Information</h2>
 
         <div class="order-detail-grid">
@@ -328,18 +217,6 @@ function renderOrder(order) {
             ${escapeHTML(formatCurrency(order.totalAmount, currency))}
           </strong>
         </div>
-      </section>
-
-      <section class="order-detail-card">
-        <h2>Coupon Information</h2>
-
-        ${
-          order.couponDetails
-            ? `<pre class="order-coupon-details">${escapeHTML(
-                JSON.stringify(order.couponDetails, null, 2)
-              )}</pre>`
-            : `<p>No coupon applied to this order.</p>`
-        }
       </section>
 
     </section>

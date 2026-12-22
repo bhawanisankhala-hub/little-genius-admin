@@ -17,7 +17,7 @@ import {
 
 import {
   doc,
-  getDoc
+  getDocFromServer
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 
 import {
@@ -226,7 +226,19 @@ export async function revalidateAdminSession({ redirectOnRestore = true } = {}) 
     }
 
     const entry = { uid: user.uid, promise: null };
-    entry.promise = revalidateAdminSessionUntilSettled()
+    // Check disabled accounts before taking the navigation revision.
+    // A reload may emit a token notification, so keep it outside the observer.
+    entry.promise = reload(user)
+      .then(() => auth.currentUser === user ? revalidateAdminSessionUntilSettled() : false)
+      .catch(async error => {
+        if (!isAuthorizationError(error)) throw error;
+        if (auth.currentUser === user) {
+          resetState();
+          await signOutOnce();
+          document.dispatchEvent(new CustomEvent("lg:admin-auth-revoked"));
+        }
+        return false;
+      })
       .finally(() => {
         if (adminRevalidationInFlight === entry) {
           adminRevalidationInFlight = null;
@@ -326,7 +338,17 @@ function readAdminProfileOnce(user) {
   }
 
   const entry = { uid: user.uid, promise: null };
-  entry.promise = getDoc(doc(db, "adminUsers", user.uid))
+  // This read runs inside onIdTokenChanged. Reloading the user here can
+  // trigger another notification and invalidate the pending route check.
+  let timer;
+  entry.promise = Promise.race([
+    getDocFromServer(doc(db, "adminUsers", user.uid)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(
+        "Admin profile verification timed out. Check your connection and try again."
+      )), 15000);
+    })
+  ])
     .then((snapshot) => {
       if (!snapshot.exists()) {
         throw createAuthorizationError("Admin account is not active.");
@@ -336,6 +358,14 @@ function readAdminProfileOnce(user) {
 
       if (admin.status !== "active" || admin.role !== "admin") {
         throw createAuthorizationError("Admin account is not active.");
+      }
+
+      // Match the Worker session and dashboard read requirements for scoped admins.
+      const required = ["session.read", "dashboard.read", "products.read", "categories.read",
+        "orders.read", "customers.read", "audit.read", "payments.read"];
+      if (admin.permissions !== undefined && (!Array.isArray(admin.permissions) ||
+          !required.every(permission => admin.permissions.includes(permission)))) {
+        throw createAuthorizationError("Dashboard access is not allowed.");
       }
 
       const themePreference = ["light", "dark", "system"].includes(admin.themePreference)
@@ -348,6 +378,7 @@ function readAdminProfileOnce(user) {
         name: admin.name || null,
         email: admin.email || null,
         role: admin.role,
+        dashboardOnly: admin.permissions !== undefined,
         status: admin.status,
         themePreference,
         lastLoginAt: admin.lastLoginAt || null
@@ -360,6 +391,7 @@ function readAdminProfileOnce(user) {
       throw error;
     })
     .finally(() => {
+      clearTimeout(timer);
       if (adminProfileReadInFlight === entry) {
         adminProfileReadInFlight = null;
       }
@@ -372,6 +404,9 @@ function readAdminProfileOnce(user) {
 function isAuthorizationError(error) {
   const code = String(error?.code || "").replace(/^(functions|firestore)\//, "");
   return [
+    "auth/user-disabled",
+    "auth/user-token-expired",
+    "auth/invalid-user-token",
     "unauthenticated",
     "permission-denied",
     "admin/permission-denied"
@@ -587,7 +622,7 @@ function startAuthStateObserver() {
         authObserverReady = true;
         resolveAuthObserverReady(result.success);
         resolveAuthObserverReady = null;
-      } else if (result.success && !result.stale) {
+      } else if (result.success && !result.stale && !loginAttemptInProgress && !adminRevalidationInFlight) {
         document.dispatchEvent(new CustomEvent("lg:admin-session-restored"));
       }
     });

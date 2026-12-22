@@ -250,13 +250,6 @@ function normalizeOrder(snapshot) {
     paymentMethod: PAYMENT_METHODS.has(data.paymentMethod) ? data.paymentMethod : "",
     amount: finiteNumber(data.totalAmount),
     currency: text(data.currency),
-    items: Array.isArray(data.products) ? data.products.map((item) => ({
-      productId: text(item?.productId),
-      name: text(item?.name),
-      quantity: finiteNumber(item?.quantity),
-      sellingPrice: finiteNumber(item?.sellingPrice),
-      totalPrice: finiteNumber(item?.totalPrice)
-    })) : null
   };
 }
 

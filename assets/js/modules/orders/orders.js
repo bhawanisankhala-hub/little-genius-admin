@@ -93,9 +93,7 @@ function getFilters() {
   return {
     orderStatus: root.querySelector("#order-status-filter").value,
     paymentStatus: root.querySelector("#payment-status-filter").value,
-    downloadStatus: root.querySelector("#download-status-filter").value,
-    productId: root.querySelector("#product-id-filter").value.trim(),
-    startDate: root.querySelector("#start-date-filter").value,
+    downloadStatus: root.querySelector("#download-status-filter").value,    startDate: root.querySelector("#start-date-filter").value,
     endDate: root.querySelector("#end-date-filter").value
   };
 }
@@ -127,10 +125,6 @@ function renderOrderRow(order) {
   const id = escapeHTML(order.orderId);
   const encodedId = encodeURIComponent(order.orderId || "");
   const customer = order.customerDetails || {};
-  const products = Array.isArray(order.products)
-    ? order.products.filter((product) => product && typeof product === "object")
-    : [];
-
   const isSelected = selectedOrders.has(order.orderId);
 
   return `
@@ -165,7 +159,6 @@ function renderOrderRow(order) {
 
       <td>${escapeHTML(formatDate(order.createdAt))}</td>
 
-      <td>${products.length}</td>
 
       <td>
         <strong>${escapeHTML(
@@ -190,7 +183,7 @@ function renderTable(root = document.getElementById("admin-page-content")) {
   if (!orders.length) {
     tableBody.innerHTML = `
       <tr>
-        <td colspan="9" class="orders-empty">
+        <td colspan="8" class="orders-empty">
           No orders found.
         </td>
       </tr>
@@ -291,7 +284,7 @@ function syncSortConstraints(root) {
   const filters = getFilters();
   const filtered = Boolean(
     filters.orderStatus || filters.paymentStatus || filters.downloadStatus ||
-    filters.productId || filters.startDate || filters.endDate
+    filters.startDate || filters.endDate
   );
   const sortSelect = root.querySelector("#order-sort");
   [...sortSelect.options]
@@ -316,9 +309,7 @@ function exportSelectedOrders() {
     "Customer Name",
     "Customer Email",
     "Customer Phone",
-    "Order Date",
-    "Products",
-    "Subtotal",
+    "Order Date",    "Subtotal",
     "Discount",
     "Total Amount",
     "Currency",
@@ -337,10 +328,6 @@ function exportSelectedOrders() {
       customer.email,
       customer.phone,
       order.createdAt,
-      (Array.isArray(order.products) ? order.products : [])
-        .filter((product) => product && typeof product === "object")
-        .map((product) => `${product.name || "—"} x ${product.quantity ?? "—"}`)
-        .join("; "),
       order.subtotal,
       order.discountAmount,
       order.totalAmount,
@@ -411,16 +398,7 @@ function renderFilters() {
           </select>
         </label>
 
-        <label>
-          Product ID
-          <input
-            type="text"
-            id="product-id-filter"
-            placeholder="Enter product ID"
-          >
-        </label>
-
-        <label>
+<label>
           Start Date
           <input type="date" id="start-date-filter">
         </label>

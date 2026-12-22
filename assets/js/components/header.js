@@ -11,13 +11,12 @@ import { notify } from "../services/notifications.js";
 
 const pageTitles = {
   "/dashboard": "Dashboard",
-  "/products": "Products",
-  "/categories": "Categories",
   "/orders": "Orders",
   "/customers": "Customers",
-  "/payments": "Payments",
-  "/coupons": "Coupons",
+  "/categories": "Categories",
+  "/products": "Products",
   "/reviews": "Reviews",
+  "/payments": "Payments",
   "/messages": "Messages",
   "/reports": "Reports & Analytics",
   "/announcement-manager": "Announcement Manager",
@@ -41,6 +40,17 @@ export function renderHeader() {
     <header class="admin-header">
 
       <div class="header-left">
+        <button
+          type="button"
+          id="mobile-nav-toggle"
+          class="mobile-nav-toggle"
+          aria-label="Open navigation menu"
+          aria-controls="admin-sidebar"
+          aria-expanded="false"
+          title="Open navigation menu"
+        >
+          <span></span><span></span><span></span>
+        </button>
         <div class="header-page-title">
           <h1>${title}</h1>
           <p>Little Genius / ${title}</p>
@@ -85,6 +95,32 @@ export function renderHeader() {
  * Initialize header interactions.
  */
 export function initializeHeader() {
+  const navToggle = document.getElementById("mobile-nav-toggle");
+  const appLayout = document.querySelector(".admin-app");
+  const sidebar = document.getElementById("admin-sidebar");
+  const setMobileNavigationOpen = (open) => {
+    appLayout?.classList.toggle("mobile-nav-open", open);
+    sidebar?.classList.toggle("is-open", open);
+    navToggle?.setAttribute("aria-expanded", String(open));
+    navToggle?.setAttribute("aria-label", open ? "Close navigation menu" : "Open navigation menu");
+    navToggle?.setAttribute("title", open ? "Close navigation menu" : "Open navigation menu");
+  };
+  navToggle?.addEventListener("click", () => {
+    setMobileNavigationOpen(!appLayout?.classList.contains("mobile-nav-open"));
+  });
+  appLayout?.addEventListener("click", (event) => {
+    if (event.target.closest("#admin-sidebar [data-link]")) setMobileNavigationOpen(false);
+  });
+  appLayout?.querySelector(".admin-main")?.addEventListener("click", (event) => {
+    if (event.target.closest("#mobile-nav-toggle")) return;
+    if (appLayout.classList.contains("mobile-nav-open")) setMobileNavigationOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && appLayout?.classList.contains("mobile-nav-open")) {
+      setMobileNavigationOpen(false);
+      navToggle?.focus();
+    }
+  });
   if (!headerRefreshHandlerInstalled) {
     headerRefreshHandlerInstalled = true;
     document.addEventListener("lg:header-refresh", () => {

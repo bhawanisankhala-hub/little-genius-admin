@@ -124,14 +124,15 @@ export async function renderLogin() {
     try {
       await loginAdmin(email, password);
 
+      const { navigate } = await import("../../core/router.js");
+      if (!await navigate("/dashboard")) {
+        throw new Error("Could not verify dashboard access. Please try again.");
+      }
+
       notify.success(
         "Login Successful",
         "Welcome to Little Genius Admin Panel."
       );
-
-      const { navigate } = await import("../../core/router.js");
-
-      await navigate("/dashboard");
 
     } catch (error) {
       errorElement.textContent = error.message;

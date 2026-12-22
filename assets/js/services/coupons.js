@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   documentId,
+  deleteDoc,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -11,6 +12,7 @@ import {
   orderBy,
   query,
   runTransaction,
+  setDoc,
   serverTimestamp,
   startAfter,
   where
@@ -20,6 +22,7 @@ import { auth, db } from "../core/firebase.js";
 
 const COUPONS = "coupons";
 const CODE_REGISTRY = "couponCodes";
+const PUBLIC_COUPONS = "publicCoupons";
 const PRODUCTS = "products";
 const CATEGORIES = "categories";
 const PAGE_SIZE = 20;
@@ -147,6 +150,12 @@ function isDeleted(coupon) {
   return coupon.deletedAt != null;
 }
 
+function pendingReservationCount(coupon) {
+  const value = coupon.reservedUsesCount === undefined ? 0 : coupon.reservedUsesCount;
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Coupon reservation count is invalid. Review the coupon before continuing.");
+  return value;
+}
+
 function statusInfo(coupon, nowMillis = Date.now()) {
   const expired = coupon.status === "Active" && coupon.expiresAt?.toMillis?.() <= nowMillis;
   const upcoming = coupon.status === "Active" && coupon.startsAt?.toMillis?.() > nowMillis && !expired;
@@ -158,9 +167,11 @@ function statusInfo(coupon, nowMillis = Date.now()) {
 
 function couponView(snapshot, nowMillis = Date.now()) {
   const coupon = snapshot.data();
+  const reservedUsesCount = pendingReservationCount(coupon);
   const view = {
     ...coupon,
     couponId: snapshot.id,
+    reservedUsesCount,
     startsAt: toIso(coupon.startsAt), expiresAt: toIso(coupon.expiresAt),
     createdAt: toIso(coupon.createdAt), updatedAt: toIso(coupon.updatedAt), deletedAt: toIso(coupon.deletedAt),
     isDeleted: isDeleted(coupon)
@@ -175,7 +186,7 @@ function listItem(snapshot, nowMillis) {
 
 function createCouponData(couponId, config, uid) {
   return {
-    couponId, ...config, usageCount: 0, status: "Draft", deletedAt: null, deletedBy: null,
+    couponId, ...config, usageCount: 0, reservedUsesCount: 0, reservationMutation: null, status: "Draft", deletedAt: null, deletedBy: null,
     createdAt: serverTimestamp(), createdBy: uid, updatedAt: serverTimestamp(), updatedBy: uid,
     revision: 1, schemaVersion: 1, restrictionCount: 0, restrictionMutation: null
   };
@@ -183,6 +194,24 @@ function createCouponData(couponId, config, uid) {
 
 function registryData(code, couponId) {
   return { normalizedCode: code, couponId, createdAt: serverTimestamp() };
+}
+
+function publicCouponData(coupon) {
+  return {
+    code: coupon.code, status: coupon.status, startsAt: coupon.startsAt, expiresAt: coupon.expiresAt,
+    discountType: coupon.discountType, percentageBps: coupon.percentageBps ?? null,
+    fixedAmountPaise: coupon.fixedAmountPaise ?? null, maxDiscountAmountPaise: coupon.maxDiscountAmountPaise ?? null,
+    minimumPurchaseAmountPaise: coupon.minimumPurchaseAmountPaise ?? null,
+    restrictionType: coupon.restrictionType, productIds: coupon.productIds || [], categoryIds: coupon.categoryIds || []
+  };
+}
+
+async function syncPublicCouponProjection(coupon) {
+  try {
+    await setDoc(doc(db, PUBLIC_COUPONS, coupon.code), publicCouponData(coupon));
+  } catch (error) {
+    console.warn("Coupon preview projection is not synchronized. Check the publicCoupons Firestore Rules.", error?.code || "");
+  }
 }
 
 export async function createCoupon(input, onProgress) {
@@ -206,6 +235,7 @@ export async function createCoupon(input, onProgress) {
     throw error;
   }
   const snapshot = await getDoc(ref);
+  await syncPublicCouponProjection(snapshot.data());
   return { couponId: ref.id, coupon: couponView(snapshot).coupon };
 }
 
@@ -223,10 +253,11 @@ function expectedMappingIds(config, kind) {
       : [];
 }
 
-async function readRestrictionMappings(couponId) {
+async function readRestrictionMappings(couponId, serverOnly = false) {
+  const readDocs = serverOnly ? getDocsFromServer : getDocs;
   const [products, categories] = await Promise.all([
-    getDocs(query(mappingCollection(couponId, "product"), limit(51))),
-    getDocs(query(mappingCollection(couponId, "category"), limit(51)))
+    readDocs(query(mappingCollection(couponId, "product"), limit(51))),
+    readDocs(query(mappingCollection(couponId, "category"), limit(51)))
   ]);
   if (products.size > 50 || categories.size > 50) {
     throw new Error("This coupon has more than 50 stored restriction mappings. It must be repaired before editing.");
@@ -436,6 +467,7 @@ export async function listCoupons(options = {}) {
     const info = statusInfo(coupon, nowMillis);
     if ((filters.status !== "All" && info.effectiveStatus !== filters.status) ||
         (filters.discountType && coupon.discountType !== filters.discountType)) return { coupons: [], nextPageToken: null };
+    if (coupon.status === "Active" && !isDeleted(coupon)) await syncPublicCouponProjection(coupon);
     return { coupons: [listItem(couponSnapshot, nowMillis)], nextPageToken: null };
   }
 
@@ -456,8 +488,12 @@ export async function listCoupons(options = {}) {
   constraints.push(limit(filters.pageSize + 1));
   const snapshot = await getDocs(query(source, ...constraints));
   const docs = snapshot.docs.slice(0, filters.pageSize);
+  const coupons = docs.map((item) => listItem(item, nowMillis));
+  // The list view serializes timestamps as ISO strings. Public projection writes
+  // must use the original Firestore values so Rules can validate timestamp types.
+  await Promise.all(docs.map((item) => syncPublicCouponProjection(item.data())));
   return {
-    coupons: docs.map((item) => listItem(item, nowMillis)),
+    coupons,
     nextPageToken: snapshot.docs.length > filters.pageSize ? encodePageToken(docs[docs.length - 1], filters, dated) : null
   };
 }
@@ -468,12 +504,15 @@ export async function getCouponDetails(couponId) {
   if (!snapshot.exists()) throw new Error("Coupon not found.");
   const result = couponView(snapshot);
   const coupon = result.coupon;
+  const reserved = pendingReservationCount(coupon);
+  if (!isDeleted(coupon)) await syncPublicCouponProjection(snapshot.data());
   return {
     ...result,
     usageSummary: {
       used: coupon.usageCount,
+      reserved,
       totalLimit: coupon.maxTotalUses,
-      remaining: coupon.maxTotalUses === null ? null : Math.max(0, coupon.maxTotalUses - coupon.usageCount)
+      remaining: coupon.maxTotalUses === null ? null : Math.max(0, coupon.maxTotalUses - coupon.usageCount - reserved)
     }
   };
 }
@@ -483,10 +522,17 @@ export async function updateCoupon(couponId, expectedRevision, changes, onProgre
   const ref = couponRef(couponId);
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("A valid coupon revision is required.");
   const config = normalizeConfig(changes);
+  let previousCode = null;
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error("Coupon not found.");
     const current = snapshot.data();
+    const reservedUses = pendingReservationCount(current);
+    if (!Number.isSafeInteger(current.usageCount) || current.usageCount < 0 ||
+        (config.maxTotalUses !== null && current.usageCount + reservedUses > config.maxTotalUses)) {
+      throw new Error("The new total usage limit cannot be lower than coupon uses plus pending reservations.");
+    }
+    previousCode = current.code;
     if (isDeleted(current)) throw new Error("Deleted coupons cannot be edited.");
     if (current.revision !== expectedRevision) throw new Error("Coupon changed since it was loaded. Refresh and try again.");
     if (current.status === "Active" && config.expiresAt.toMillis() <= Date.now()) {
@@ -526,6 +572,9 @@ export async function updateCoupon(couponId, expectedRevision, changes, onProgre
     if (latest?.exists()) error.latestRevision = latest.data().revision;
     throw error;
   }
+  const latest = await getDoc(ref);
+  if (previousCode && previousCode !== config.code) { try { await deleteDoc(doc(db, PUBLIC_COUPONS, previousCode)); } catch (error) { console.warn("Old coupon preview projection could not be removed.", error?.code || ""); } }
+  if (latest.exists()) await syncPublicCouponProjection(latest.data());
   return { coupon: (await getCouponDetails(ref.id)).coupon };
 }
 
@@ -564,6 +613,8 @@ export async function duplicateCoupon(couponId, newCode) {
     error.couponId = targetRef.id;
     throw error;
   }
+  const latest = await getDoc(targetRef);
+  if (latest.exists()) await syncPublicCouponProjection(latest.data());
   return { couponId: targetRef.id, coupon: (await getCouponDetails(targetRef.id)).coupon };
 }
 
@@ -572,21 +623,29 @@ export async function changeCouponStatus(couponId, expectedRevision, status) {
   const ref = couponRef(couponId);
   if (!STORED_STATUSES.has(status)) throw new Error("Choose Draft, Active, or Inactive.");
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("A valid coupon revision is required.");
+  const mappings = status === "Active" ? await readRestrictionMappings(ref.id, true) : null;
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error("Coupon not found.");
     const coupon = snapshot.data();
     if (isDeleted(coupon)) throw new Error("Deleted coupons cannot change status.");
     if (coupon.revision !== expectedRevision) throw new Error("Coupon changed since it was loaded. Refresh and try again.");
-    if (status === "Active" && (
-      coupon.restrictionType === "All Products" ? coupon.restrictionCount !== 0
-        : coupon.restrictionCount !== (coupon.restrictionType === "Selected Products" ? coupon.productIds.length : coupon.categoryIds.length)
-    )) throw new Error("Complete the selected product/category assignments before activating this coupon.");
+    if (status === "Active") {
+      const expectedProducts = coupon.restrictionType === "Selected Products" ? coupon.productIds : [];
+      const expectedCategories = coupon.restrictionType === "Selected Categories" ? coupon.categoryIds : [];
+      const exactProducts = sameIdSet(mappings.productIds, expectedProducts);
+      const exactCategories = sameIdSet(mappings.categoryIds, expectedCategories);
+      if (!exactProducts || !exactCategories || coupon.restrictionCount !== mappings.productIds.length + mappings.categoryIds.length) {
+        throw new Error("Selected product/category mappings do not match this coupon. Finish or repair restriction synchronization before activating it.");
+      }
+    }
     if (status === "Active" && (coupon.expiresAt?.toMillis?.() <= Date.now() || coupon.startsAt?.toMillis?.() >= coupon.expiresAt?.toMillis?.())) {
       throw new Error("An expired coupon or invalid date range cannot be activated.");
     }
     transaction.update(ref, { status, updatedAt: serverTimestamp(), updatedBy: uid, revision: coupon.revision + 1 });
   });
+  const latest = await getDoc(ref);
+  if (latest.exists()) await syncPublicCouponProjection(latest.data());
   const details = await getCouponDetails(ref.id);
   return { coupon: details.coupon, effectiveStatus: details.effectiveStatus, availability: details.availability };
 }
@@ -596,30 +655,64 @@ export async function deleteCoupon(couponId, expectedRevision) {
   const ref = couponRef(couponId);
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("A valid coupon revision is required.");
 
-  // Stale-data safeguard: check the server for orphaned mappings before deletion.
-  // This is not a Rules-enforced atomic guarantee against privileged concurrent writes.
-  const [productMappings, categoryMappings] = await Promise.all([
-    getDocsFromServer(query(mappingCollection(couponId, "product"), limit(1))),
-    getDocsFromServer(query(mappingCollection(couponId, "category"), limit(1)))
-  ]);
-  if (!productMappings.empty || !categoryMappings.empty) {
-    throw new Error("Coupon deletion blocked: selected product or category mapping documents still exist. Clear or reconcile those mappings before deleting the coupon.");
+  let snapshot = await getDoc(ref);
+  if (!snapshot.exists()) throw new Error("Coupon not found.");
+  let coupon = snapshot.data();
+  if (isDeleted(coupon)) throw new Error("Coupon is already deleted.");
+  if (coupon.revision !== expectedRevision) throw new Error("Coupon changed since it was loaded. Refresh and try again.");
+
+  const mappings = await readRestrictionMappings(ref.id, true);
+  const mappingCount = mappings.productIds.length + mappings.categoryIds.length;
+  if (coupon.restrictionCount !== mappingCount) {
+    throw new Error("Coupon restriction count does not match its mapping documents. Resolve the inconsistency before deleting this coupon.");
+  }
+  const needsCleanup = mappingCount > 0 || coupon.restrictionType !== "All Products" ||
+    (coupon.productIds || []).length > 0 || (coupon.categoryIds || []).length > 0;
+
+  if (needsCleanup) {
+    if (coupon.status !== "Draft") {
+      await runTransaction(db, async (transaction) => {
+        const currentSnapshot = await transaction.get(ref);
+        if (!currentSnapshot.exists()) throw new Error("Coupon not found.");
+        const current = currentSnapshot.data();
+        if (isDeleted(current) || current.revision !== coupon.revision) {
+          throw new Error("Coupon changed before restriction cleanup. Refresh and try again.");
+        }
+        transaction.update(ref, {
+          status: "Draft", updatedAt: serverTimestamp(), updatedBy: uid, revision: current.revision + 1
+        });
+      });
+    }
+
+    await syncCouponRestrictions(ref.id, { restrictionType: "All Products", productIds: [], categoryIds: [] });
+    snapshot = await getDoc(ref);
+    if (!snapshot.exists()) throw new Error("Coupon not found after restriction cleanup.");
+    coupon = snapshot.data();
+    const remainingMappings = await readRestrictionMappings(ref.id, true);
+    if (coupon.restrictionCount !== 0 || coupon.restrictionType !== "All Products" ||
+        (coupon.productIds || []).length !== 0 || (coupon.categoryIds || []).length !== 0 ||
+        remainingMappings.productIds.length !== 0 || remainingMappings.categoryIds.length !== 0) {
+      throw new Error("Coupon restriction cleanup is incomplete. The coupon was not deleted; retry cleanup after reviewing the remaining mappings.");
+    }
   }
 
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error("Coupon not found.");
-    const coupon = snapshot.data();
-    if (isDeleted(coupon)) throw new Error("Coupon is already deleted.");
-    if (coupon.revision !== expectedRevision) throw new Error("Coupon changed since it was loaded. Refresh and try again.");
-    if (coupon.restrictionCount !== 0 || coupon.restrictionType !== "All Products") {
+    const current = snapshot.data();
+    if (isDeleted(current)) throw new Error("Coupon is already deleted.");
+    if (current.revision !== coupon.revision) throw new Error("Coupon changed during deletion cleanup. Refresh and try again.");
+    if (current.restrictionCount !== 0 || current.restrictionType !== "All Products" ||
+        (current.productIds || []).length !== 0 || (current.categoryIds || []).length !== 0) {
       throw new Error("Clear all product/category assignments before deleting this coupon.");
     }
     transaction.update(ref, {
       status: "Inactive", deletedAt: serverTimestamp(), deletedBy: uid,
-      updatedAt: serverTimestamp(), updatedBy: uid, revision: coupon.revision + 1
+      updatedAt: serverTimestamp(), updatedBy: uid, revision: current.revision + 1
     });
   });
+  const latest = await getDoc(ref);
+  if (latest.exists()) await syncPublicCouponProjection(latest.data());
   return { couponId: ref.id, deletedAt: toIso((await getDoc(ref)).data().deletedAt) };
 }
 

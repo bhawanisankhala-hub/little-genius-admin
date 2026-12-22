@@ -148,9 +148,11 @@ function renderSummaryCards(summary) {
 function renderCouponRow(coupon) {
   const couponId = encodeURIComponent(coupon.couponId);
   const code = escapeHTML(coupon.code);
+  const used = Number(coupon.usageCount) || 0;
+  const reserved = Number(coupon.reservedUsesCount) || 0;
   const usage = coupon.maxTotalUses === null
-    ? `${Number(coupon.usageCount) || 0} / Unlimited`
-    : `${Number(coupon.usageCount) || 0} / ${coupon.maxTotalUses}`;
+    ? `${used} used / Unlimited; ${reserved} pending`
+    : `${used} used / ${coupon.maxTotalUses}; ${reserved} pending`;
   const validity = `${formatIstDate(coupon.startsAt)}<span class="coupon-secondary-value">to ${formatIstDate(coupon.expiresAt)}</span>`;
   const discount = coupon.discountType === "Percentage" && coupon.maxDiscountAmountPaise !== null
     ? `${escapeHTML(formatDiscount(coupon))}<span class="coupon-secondary-value">Cap ${escapeHTML(formatInrPaise(coupon.maxDiscountAmountPaise))}</span>`
@@ -925,10 +927,11 @@ function couponInfoCard(title, rows, icon, className = "") {
 
 function couponUsageCard(coupon, usageSummary) {
   const used = String(Number(coupon.usageCount) || 0);
+  const reserved = String(Number(usageSummary?.reserved ?? coupon.reservedUsesCount) || 0);
   const total = coupon.maxTotalUses === null ? "Unlimited" : String(coupon.maxTotalUses);
   const remaining = usageSummary?.remaining === null ? "Unlimited" : String(usageSummary?.remaining ?? "Not Available");
   const perCustomer = coupon.maxUsesPerCustomer === null ? "Unlimited" : String(coupon.maxUsesPerCustomer);
-  return `<section class="coupon-info-card coupon-info-card--usage" aria-label="Usage information"><header class="coupon-info-card-heading"><span class="coupon-info-icon">${COUPON_DETAIL_ICONS.usage}</span><div><p>Redemption limits</p><h2>Usage Information</h2></div></header><div class="coupon-usage-metrics"><div><span>Used</span><strong>${escapeHTML(used)}</strong></div><div><span>Total limit</span><strong>${escapeHTML(total)}</strong></div><div><span>Remaining</span><strong>${escapeHTML(remaining)}</strong></div></div><p class="coupon-usage-per-customer"><span>Per-customer limit</span><strong>${escapeHTML(perCustomer)}</strong></p><a class="coupon-usage-history-link" href="#/coupons/${encodeURIComponent(coupon.couponId)}/usages" data-link>View usage history <span aria-hidden="true">→</span></a></section>`;
+  return `<section class="coupon-info-card coupon-info-card--usage" aria-label="Usage information"><header class="coupon-info-card-heading"><span class="coupon-info-icon">${COUPON_DETAIL_ICONS.usage}</span><div><p>Redemption limits</p><h2>Usage Information</h2></div></header><div class="coupon-usage-metrics"><div><span>Redeemed</span><strong>${escapeHTML(used)}</strong></div><div><span>Pending reservations</span><strong>${escapeHTML(reserved)}</strong></div><div><span>Total limit</span><strong>${escapeHTML(total)}</strong></div><div><span>Remaining</span><strong>${escapeHTML(remaining)}</strong></div></div><p class="coupon-usage-per-customer"><span>Per-customer limit</span><strong>${escapeHTML(perCustomer)}</strong></p><a class="coupon-usage-history-link" href="#/coupons/${encodeURIComponent(coupon.couponId)}/usages" data-link>View usage history <span aria-hidden="true">→</span></a></section>`;
 }
 
 function renderCouponDetailContent(details, labels) {

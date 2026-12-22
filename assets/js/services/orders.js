@@ -115,7 +115,6 @@ function validateFilters(filters = {}) {
 
   const supportedFields = new Set([
     ...Object.keys(ALLOWED_STATUSES),
-    "productId",
     "startDate",
     "endDate"
   ]);
@@ -129,55 +128,34 @@ function validateFilters(filters = {}) {
     }
   }
 
-  if (filters.productId !== undefined && typeof filters.productId !== "string") {
-    throw new Error("Invalid product ID filter.");
-  }
-  const productId = typeof filters.productId === "string"
-    ? filters.productId.trim()
-    : "";
-  if (productId.length > 150) {
-    throw new Error("Product ID is too long.");
-  }
-
   const bounds = makeDateBounds(filters);
-  return { bounds, productId };
+  return { bounds };
 }
 
-function hasQueryFilters(filters, productId) {
+function hasQueryFilters(filters) {
   return Boolean(
     filters.orderStatus ||
     filters.paymentStatus ||
     filters.downloadStatus ||
-    productId ||
     filters.startDate ||
     filters.endDate
   );
 }
 
-function buildConstraints(filters, productId, bounds) {
+function buildConstraints(filters, bounds) {
   const constraints = [];
   for (const field of ["orderStatus", "paymentStatus", "downloadStatus"]) {
     if (filters[field]) constraints.push(where(field, "==", filters[field]));
   }
-  if (productId) constraints.push(where("productIds", "array-contains", productId));
   if (bounds.startAt) constraints.push(where("createdAt", ">=", bounds.startAt));
   if (bounds.endAt) constraints.push(where("createdAt", "<", bounds.endAt));
   return constraints;
 }
 
-function matchesExactOrder(order, filters, productId, bounds) {
+function matchesExactOrder(order, filters, bounds) {
   if (filters.orderStatus && order.orderStatus !== filters.orderStatus) return false;
   if (filters.paymentStatus && order.paymentStatus !== filters.paymentStatus) return false;
   if (filters.downloadStatus && order.downloadStatus !== filters.downloadStatus) return false;
-
-  if (productId) {
-    const ids = Array.isArray(order.productIds)
-      ? order.productIds
-      : (Array.isArray(order.products)
-        ? order.products.filter((item) => item && typeof item === "object").map((item) => item.productId)
-        : []);
-    if (!ids.includes(productId)) return false;
-  }
 
   if (bounds.startAt || bounds.endAt) {
     const createdAt = normalizeDate(order.createdAt);
@@ -200,12 +178,12 @@ export async function getOrderById(orderId, filters = {}) {
     throw new Error("A valid Order ID is required.");
   }
 
-  const { bounds, productId } = validateFilters(filters);
+  const { bounds } = validateFilters(filters);
   const snapshot = await getDoc(doc(db, ORDERS_COLLECTION, orderId.trim()));
   if (!snapshot.exists()) return null;
 
   const order = normalizeOrder(snapshot);
-  return matchesExactOrder(order, filters, productId, bounds) ? order : null;
+  return matchesExactOrder(order, filters, bounds) ? order : null;
 }
 
 /** Retrieve one order using its Firestore document ID. */
@@ -237,18 +215,18 @@ export async function getOrdersPage({
     throw new Error("Enter a valid exact Order ID.");
   }
 
-  const { bounds, productId } = validateFilters(filters);
+  const { bounds } = validateFilters(filters);
   if (normalizedSearch) {
     const order = await getOrderById(normalizedSearch, filters);
     return { orders: order ? [order] : [], hasMore: false, nextCursor: null };
   }
 
-  const filtered = hasQueryFilters(filters, productId);
+  const filtered = hasQueryFilters(filters);
   if (filtered && sortBy !== "createdAt") {
     throw new Error("Filtered orders must be sorted by order date.");
   }
 
-  const constraints = buildConstraints(filters, productId, bounds);
+  const constraints = buildConstraints(filters, bounds);
   if (sortBy === "orderId") {
     // The source schema uses the document ID as its Order ID. This also safely
     // orders legacy documents whose optional orderId field is absent.

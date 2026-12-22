@@ -98,7 +98,7 @@ function renderPurchaseRows() {
   if (!orders.length) {
     return `
       <tr>
-        <td colspan="6" class="customers-empty">
+        <td colspan="5" class="customers-empty">
           No successful purchases found.
         </td>
       </tr>
@@ -107,14 +107,6 @@ function renderPurchaseRows() {
 
   return orders.map((order) => {
     const orderId = escapeHTML(order.orderId || "");
-
-    const products = Array.isArray(order.products)
-      ? order.products
-      : [];
-
-    const productNames = products
-      .map((product) => escapeHTML(product.name || "Product"))
-      .join(", ");
 
     return `
       <tr>
@@ -128,11 +120,7 @@ function renderPurchaseRows() {
           </a>
         </td>
 
-        <td class="customer-order-products">
-          ${productNames || "—"}
-        </td>
-
-        <td>
+<td>
           <strong>
             ${formatCurrency(order.totalAmount, order.currency)}
           </strong>
@@ -230,9 +218,7 @@ function renderPage() {
           <table class="customers-table">
             <thead>
               <tr>
-                <th>Order ID</th>
-                <th>Products</th>
-                <th>Amount Paid</th>
+                <th>Order ID</th>                <th>Amount Paid</th>
                 <th>Order Status</th>
                 <th>Payment</th>
                 <th>Order Date</th>
@@ -241,7 +227,7 @@ function renderPage() {
 
             <tbody id="customer-purchase-body">
               <tr>
-                <td colspan="6" class="customers-loading">
+                <td colspan="5" class="customers-loading">
                   Loading purchase history...
                 </td>
               </tr>
@@ -474,7 +460,7 @@ async function loadPurchaseHistory(requestId = customerRouteRequestId) {
   if (body) {
     body.innerHTML = `
       <tr>
-        <td colspan="6" class="customers-loading">
+        <td colspan="5" class="customers-loading">
           Loading purchase history...
         </td>
       </tr>
@@ -511,7 +497,7 @@ async function loadPurchaseHistory(requestId = customerRouteRequestId) {
     if (body) {
       body.innerHTML = `
         <tr>
-          <td colspan="6" class="customers-empty">
+          <td colspan="5" class="customers-empty">
             Unable to load purchase history.
           </td>
         </tr>

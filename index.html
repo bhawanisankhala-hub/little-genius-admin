@@ -7,44 +7,29 @@
 
   <meta
     name="description"
-    content="Little Genius Admin Panel - Manage your store, products, orders and customers."
+    content="Little Genius Admin Panel - Manage orders and customers."
   >
 
   <meta name="theme-color" content="#f6f7fb">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://www.gstatic.com/recaptcha/ https://www.google.com/recaptcha/; style-src 'self'; img-src 'self' https: data:; connect-src 'self' http://127.0.0.1:8787 https://little-genius-delivery-production.bhawanisankhala346.workers.dev https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseappcheck.googleapis.com https://www.google.com/recaptcha/; frame-src 'self' https://little-genius-aa589.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; object-src 'none'; base-uri 'self'; form-action 'self'">
 
   <title>Little Genius | Admin Panel</title>
 
-  <script>
-    try {
-      const savedTheme = localStorage.getItem("lg-admin-theme");
-      const theme = ["light", "dark", "system"].includes(savedTheme) ? savedTheme : "light";
-      const effectiveTheme = theme === "system"
-        ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-        : theme;
-      document.documentElement.setAttribute("data-theme", effectiveTheme);
-    } catch { /* The app applies its default theme during initialization. */ }
-  </script>
-
-  <!-- Font -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet"
-  >
+  <meta name="referrer" content="no-referrer">
 
   <!-- Main Stylesheets -->
   <link rel="stylesheet" href="./assets/css/variables.css">
   <link rel="stylesheet" href="./assets/css/reset.css">
   <link rel="stylesheet" href="./assets/css/global.css">
   <link rel="stylesheet" href="./assets/css/components.css">
+  <link rel="stylesheet" href="./assets/css/products.css">
   <link rel="stylesheet" href="./assets/css/layout.css">
   <link rel="stylesheet" href="./assets/css/responsive.css">
   <link rel="stylesheet" href="./assets/css/announcement.css">
   <link rel="stylesheet" href="./assets/css/dashboard.css">
   <link rel="stylesheet" href="./assets/css/settings.css">
   <link rel="stylesheet" href="./assets/css/website-settings.css">
+  <link id="commerce-styles" rel="stylesheet" href="./assets/css/commerce-admin.css">
 
 </head>
 
@@ -58,7 +43,7 @@
   </div>
 
   <!-- Application Entry Point -->
-  <script type="module" src="./assets/js/app.js"></script>
+  <script type="module" src="./assets/js/startup.js"></script>
 
 </body>
 </html>

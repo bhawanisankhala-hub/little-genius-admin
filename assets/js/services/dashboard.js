@@ -16,7 +16,6 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 
 import { db } from "../core/firebase.js";
-import { getProductSummaryCounts } from "./products.js";
 
 const INDIA_TIME_ZONE = "Asia/Kolkata";
 const MAX_TREND_DOCUMENTS = 5000;
@@ -153,20 +152,6 @@ export async function getDashboardCustomerCount() {
   return readCount(collection(db, "customers"));
 }
 
-/** Product totals share the same paginated catalog scan and deletion rule as Products. */
-export async function getDashboardProductCounts() {
-  const counts = await getProductSummaryCounts();
-  const totalProducts = counts.total;
-  const activeProducts = counts.published;
-
-  return {
-    totalProducts,
-    activeProducts,
-    inactiveProducts: Math.max(0, totalProducts - activeProducts)
-  };
-}
-
-/** Daily trend series for the selected period, with each document query capped. */
 export async function getDashboardChartData(bounds) {
   const chartBounds = getTrendBounds(bounds);
   const successfulOrdersPromise = getCappedOrderSnapshots(
@@ -234,56 +219,6 @@ export async function getDashboardChartData(bounds) {
   };
 }
 
-/** Top products ranked from successful order product snapshots in the range. */
-export async function getDashboardTopProducts(bounds) {
-  const result = await getCappedOrderSnapshots("success", bounds, "paidAt");
-  if (result.tooMany) return { tooMany: true, products: [] };
-
-  if (result.orders.length === 0) {
-    return { empty: true, products: [] };
-  }
-
-  const totals = new Map();
-
-  for (const order of result.orders) {
-    if (!Array.isArray(order.products) || order.products.length === 0) {
-      return { invalidData: true, products: [] };
-    }
-
-    for (const item of order.products) {
-      if (
-        typeof item.productId !== "string" ||
-        !item.productId.trim() ||
-        typeof item.quantity !== "number" ||
-        !Number.isFinite(item.quantity) ||
-        item.quantity <= 0 ||
-        typeof item.totalPrice !== "number" ||
-        !Number.isFinite(item.totalPrice)
-      ) {
-        return { invalidData: true, products: [] };
-      }
-
-      const productId = item.productId;
-      const current = totals.get(productId) || {
-        productId,
-        name: item.name || productId,
-        quantity: 0,
-        revenue: 0
-      };
-      current.quantity += item.quantity;
-      current.revenue += item.totalPrice;
-      totals.set(productId, current);
-    }
-  }
-
-  const products = [...totals.values()]
-    .sort((a, b) => b.revenue - a.revenue || b.quantity - a.quantity)
-    .slice(0, 5);
-
-  return { empty: products.length === 0, products };
-}
-
-/** Latest five orders. Only fields required by the two Dashboard lists escape this service. */
 export async function getDashboardLatestOrders() {
   const latestQuery = query(
     collection(db, "orders"),
@@ -299,12 +234,6 @@ export async function getDashboardLatestOrders() {
     return {
       orderId: data.orderId || document.id,
       customerName: typeof customer.name === "string" ? customer.name : "",
-      products: Array.isArray(data.products)
-        ? data.products.map((item) => ({
-            name: typeof item.name === "string" ? item.name : "",
-            quantity: Number(item.quantity) || 0
-          }))
-        : [],
       totalAmount: Number(data.totalAmount) || 0,
       currency: data.currency || "INR",
       paymentStatus: data.paymentStatus || "Pending",
@@ -342,7 +271,6 @@ async function getCappedOrderSnapshots(kind, bounds, dateField) {
           totalAmount: data.totalAmount,
           paidAt: asDate(data.paidAt),
           createdAt: asDate(data.createdAt),
-          products: Array.isArray(data.products) ? data.products : null
         };
       })
     };

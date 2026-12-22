@@ -259,7 +259,7 @@ function detailsHtml(message, statusError = "") {
     `<button type="button" class="${cls}" data-set-status="${status}">${label}</button>`
   ).join("");
   return `<main class="messages-page messages-detail-page">
-    <header class="messages-detail-heading"><a class="btn-secondary" href="#/messages" data-link>← Back to Messages</a><div><p class="messages-eyebrow">MESSAGE DETAILS</p><h1>${esc(message.subject)}</h1></div></header>
+    <header class="messages-detail-heading"><a class="btn-secondary messages-back-link" href="#/messages" data-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg><span>Back to Messages</span></a><div><p class="messages-eyebrow">MESSAGE DETAILS</p><h1>${esc(message.subject)}</h1></div></header>
     ${statusError ? `<div class="message-error-card" role="alert"><strong>Message status was not updated</strong><p>${esc(statusError)}</p></div>` : ""}
     <section class="message-detail-overview card"><div><h2>${esc(message.name)}</h2><a href="mailto:${esc(message.email)}">${esc(message.email)}</a></div>${badge(message.status)}</section>
     <div class="message-detail-grid">

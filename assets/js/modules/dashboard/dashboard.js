@@ -11,9 +11,7 @@ import {
   getDashboardDateBounds,
   getDashboardDateMetrics,
   getDashboardLatestOrders,
-  getDashboardProductCounts,
   getDashboardTodayRevenue,
-  getDashboardTopProducts
 } from "../../services/dashboard.js";
 
 const DATE_FILTERS = [
@@ -35,8 +33,6 @@ const STATISTICS = [
   { title: "Successful Payments", icon: "✓", key: "successfulPayments" },
   { title: "Pending / Failed Payments", icon: "◷", key: "pendingFailedPayments" },
   { title: "Total Customers", icon: "♙", key: "totalCustomers" },
-  { title: "Total Products", icon: "▤", key: "totalProducts" },
-  { title: "Active / Inactive Products", icon: "◉", key: "productStatus" }
 ];
 
 const compactCurrencyFormatter = new Intl.NumberFormat("en-IN", {
@@ -52,7 +48,6 @@ let currentCustomDates = null;
 let renderRevision = 0;
 let dateMetricsRevision = 0;
 let chartRevision = 0;
-let topProductsRevision = 0;
 
 export function renderDashboard() {
   const app = document.getElementById("admin-page-content");
@@ -145,7 +140,7 @@ export function renderDashboard() {
         <div class="table-responsive" id="recent-orders-table-wrap" hidden>
           <table class="admin-table recent-orders-table">
             <thead><tr>
-              <th>Order ID</th><th>Customer</th><th>Product</th><th>Amount</th>
+              <th>Order ID</th><th>Customer</th><th>Amount</th>
               <th>Payment Status</th><th>Date</th><th>Action</th>
             </tr></thead>
             <tbody id="recent-orders-body"></tbody>
@@ -154,13 +149,7 @@ export function renderDashboard() {
       </section>
 
       <div class="dashboard-secondary-grid">
-        <section class="card dashboard-panel dashboard-list-panel" aria-labelledby="top-products-heading">
-          <div class="panel-heading">
-            <div><h2 id="top-products-heading">Top 5 Products</h2><span>Ranked by successful order revenue in the selected range</span></div>
-          </div>
-          <div class="dashboard-section-state" id="top-products-state" role="status" aria-live="polite"></div>
-          <ol class="dashboard-ranking-list" id="top-products-list" hidden></ol>
-        </section>
+
 
         <section class="card dashboard-panel dashboard-list-panel" aria-labelledby="customer-activity-heading">
           <div class="panel-heading">
@@ -183,9 +172,7 @@ function loadDashboard(revision) {
   loadDateMetrics(bounds, revision);
   loadTodayRevenue(revision);
   loadCustomerCount(revision);
-  loadProductCounts(revision);
   loadChart(bounds, revision);
-  loadTopProducts(bounds, revision);
   loadRecentOrders(revision);
 }
 
@@ -255,7 +242,6 @@ function loadSelectedRange(revision) {
   const bounds = getDashboardDateBounds(currentRange, currentCustomDates);
   loadDateMetrics(bounds, revision);
   loadChart(bounds, revision);
-  loadTopProducts(bounds, revision);
 }
 
 function loadDateMetrics(bounds, revision) {
@@ -313,28 +299,6 @@ function loadCustomerCount(revision) {
   });
 }
 
-function loadProductCounts(revision) {
-  setMetric("totalProducts", "—", "Loading…");
-  setMetric("productStatus", "—", "Loading…");
-  getDashboardProductCounts().then((products) => {
-    if (!isCurrent(revision)) return;
-    setMetric("totalProducts", formatNumber(products.totalProducts), "Non-deleted products");
-    setMetric(
-      "productStatus",
-      `${formatNumber(products.activeProducts)} / ${formatNumber(products.inactiveProducts)}`,
-      "Active / Inactive · non-deleted"
-    );
-  }).catch((error) => {
-    if (!isCurrent(revision)) return;
-    setMetric("totalProducts", "—", "Unavailable");
-    setMetric("productStatus", "—", "Unavailable");
-    const detail = document.getElementById("stat-detail-totalProducts");
-    if (detail) detail.innerHTML = retryMarkup("Could not load product counts.", error);
-    const retry = detail?.querySelector("button");
-    retry?.addEventListener("click", () => loadProductCounts(revision));
-  });
-}
-
 function loadChart(bounds, revision) {
   const requestRevision = ++chartRevision;
   const state = document.getElementById("sales-chart-state");
@@ -369,45 +333,6 @@ function loadChart(bounds, revision) {
   });
 }
 
-function loadTopProducts(bounds, revision) {
-  const requestRevision = ++topProductsRevision;
-  const state = document.getElementById("top-products-state");
-  const list = document.getElementById("top-products-list");
-  if (!state || !list) return;
-  list.hidden = true;
-  setSectionState(state, "loading", "Loading product rankings…");
-
-  getDashboardTopProducts(bounds).then((result) => {
-    if (!isCurrent(revision) || requestRevision !== topProductsRevision) return;
-    if (result.tooMany) {
-      setSectionState(state, "empty", "More than 5,000 successful orders match this range. Narrow the date range for a complete ranking.");
-      return;
-    }
-    if (result.invalidData) {
-      setSectionState(state, "empty", "Reliable product rankings are unavailable because order product snapshots are incomplete.");
-      return;
-    }
-    if (result.empty) {
-      setSectionState(state, "empty", "No successful product orders in this date range.");
-      return;
-    }
-
-    state.hidden = true;
-    list.innerHTML = result.products.map((product, index) => `
-      <li>
-        <span class="dashboard-rank">${index + 1}</span>
-        <span class="dashboard-ranking-name">${escapeHTML(product.name)}</span>
-        <span class="dashboard-ranking-meta">${formatNumber(product.quantity)} sold</span>
-        <strong>${formatCurrency(product.revenue)}</strong>
-      </li>
-    `).join("");
-    list.hidden = false;
-  }).catch((error) => {
-    if (!isCurrent(revision) || requestRevision !== topProductsRevision) return;
-    showRetryState(state, "Could not load product rankings.", error, () => loadTopProducts(bounds, revision));
-  });
-}
-
 function loadRecentOrders(revision) {
   const state = document.getElementById("recent-orders-state");
   const table = document.getElementById("recent-orders-table-wrap");
@@ -439,17 +364,12 @@ function renderRecentOrders(orders, state, table) {
 
   const body = document.getElementById("recent-orders-body");
   body.innerHTML = orders.map((order) => {
-    const product = order.products[0];
-    const productLabel = product
-      ? `${product.name || "Product"}${product.quantity > 0 ? ` × ${formatNumber(product.quantity)}` : ""}${order.products.length > 1 ? ` + ${order.products.length - 1} more` : ""}`
-      : "—";
     const encodedId = encodeURIComponent(order.orderId);
 
     return `
       <tr>
         <td><strong>${escapeHTML(order.orderId)}</strong></td>
         <td>${escapeHTML(order.customerName || "Guest customer")}</td>
-        <td>${escapeHTML(productLabel)}</td>
         <td>${formatCurrency(order.totalAmount, order.currency)}</td>
         <td>${renderStatus(order.paymentStatus)}</td>
         <td>${formatTimestamp(order.createdAt)}</td>

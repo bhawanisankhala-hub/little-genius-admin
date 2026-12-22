@@ -16,19 +16,19 @@ const menuGroups = [
   {
     title: "STORE MANAGEMENT",
     items: [
-      { label: "Products", icon: "▤", path: "/products" },
-      { label: "Categories", icon: "▧", path: "/categories" },
       { label: "Orders", icon: "▣", path: "/orders" },
       { label: "Customers", icon: "♙", path: "/customers" },
       { label: "Payments", icon: "₹", path: "/payments" },
-      { label: "Coupons", icon: "％", path: "/coupons" }
+      { label: "Products", icon: "P", path: "/products" },
+      { label: "Coupons", icon: "%", path: "/coupons" },
+      { label: "Categories", icon: "C", path: "/categories" },
     ]
   },
   {
     title: "CUSTOMER EXPERIENCE",
     items: [
-      { label: "Reviews", icon: "☆", path: "/reviews" },
-      { label: "Messages", icon: "✉", path: "/messages" }
+      { label: "Messages", icon: "M", path: "/messages" },
+      { label: "Reviews", icon: "R", path: "/reviews" }
     ]
   },
   {

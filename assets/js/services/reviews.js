@@ -1,13 +1,13 @@
 /**
- * Admin-only review access. The future trusted submission backend must supply
- * a productName snapshot and normalized word searchTerms (one complete word
- * per entry), plus lastAuditEventId (null until the first moderation event).
+ * Admin-only review access. A trusted submission backend supplies normalized
+ * word searchTerms plus lastAuditEventId (null until the first moderation event).
  * This client cannot create reviews or establish purchase eligibility.
  */
 import {
   average,
   collection,
   doc,
+  documentId,
   getAggregateFromServer,
   getCountFromServer,
   getDocFromServer,
@@ -23,6 +23,7 @@ import {
 import { auth, db } from "../core/firebase.js";
 
 const REVIEWS = "reviewSubmissions";
+const PUBLIC_REVIEWS = "publicReviews";
 const PAGE_SIZES = new Set([10, 20, 50, 100]);
 const STATUSES = new Set(["Pending", "Approved", "Rejected"]);
 const MAX_NAME = 120;
@@ -41,13 +42,27 @@ function reviewRef(reviewId) {
   return doc(db, REVIEWS, reviewId);
 }
 
+function publicReviewRef(reviewId) {
+  return doc(db, PUBLIC_REVIEWS, reviewId);
+}
+
+function publicReviewDocument(reviewId, review) {
+  return {
+    reviewId,
+    reviewerLabel: "Verified Parent",
+    rating: review.rating,
+    message: review.message,
+    createdAt: review.createdAt,
+    verifiedPurchase: true,
+    status: "Approved"
+  };
+}
+
 function normalizeReview(snapshot) {
   const data = snapshot.data();
   if (
     !data || data.reviewId !== snapshot.id ||
     typeof data.orderId !== "string" ||
-    typeof data.productId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.productId) ||
-    typeof data.productName !== "string" || !data.productName.trim() ||
     (data.customerId !== null && typeof data.customerId !== "string") ||
     typeof data.customerName !== "string" || !data.customerName.trim() || data.customerName.length > MAX_NAME ||
     !Number.isInteger(data.rating) ||
@@ -195,7 +210,47 @@ export async function getReviewAudit(reviewId) {
   }, "Review audit history could not be loaded.");
 }
 
-/** All moderation writes, audit append, and public projection changes share one transaction. */
+/** Backfill only verified, approved public projections after this feature is deployed. */
+export async function reconcilePublicReviews({ pageSize = 100 } = {}) {
+  adminUid();
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw new Error("Review projection batch size must be between 1 and 100.");
+  }
+  let cursor = null;
+  let reconciled = 0;
+  while (true) {
+    const constraints = [
+      where("status", "==", "Approved"),
+      where("deletedAt", "==", null),
+      orderBy(documentId())
+    ];
+    if (cursor) constraints.push(startAfter(cursor));
+    constraints.push(limit(pageSize));
+    const snapshot = await getDocsFromServer(query(collection(db, REVIEWS), ...constraints));
+    for (const candidate of snapshot.docs) {
+      await runTransaction(db, async (transaction) => {
+        const canonicalRef = reviewRef(candidate.id);
+        const currentSnapshot = await transaction.get(canonicalRef);
+        const projectionRef = publicReviewRef(candidate.id);
+        if (!currentSnapshot.exists()) {
+          transaction.delete(projectionRef);
+          return;
+        }
+        const current = normalizeReview(currentSnapshot);
+        if (current.status === "Approved" && current.deletedAt === null && current.verifiedPurchase) {
+          transaction.set(projectionRef, publicReviewDocument(candidate.id, current));
+        } else {
+          transaction.delete(projectionRef);
+        }
+      });
+      reconciled += 1;
+    }
+    if (snapshot.size < pageSize) return reconciled;
+    cursor = snapshot.docs.at(-1);
+  }
+}
+
+/** Moderation updates and the corresponding audit event share one transaction. */
 export async function moderateReview(reviewId, action, editInput = null, expectedRevision = null) {
   const uid = adminUid();
   if (!new Set(["Approve", "Reject", "Edit", "SoftDelete"]).has(action)) throw new Error("Unsupported review action.");
@@ -218,11 +273,8 @@ export async function moderateReview(reviewId, action, editInput = null, expecte
       }
       const nextRevision = current.revision + 1;
       const eventId = crypto.randomUUID();
-      const projectionRef = doc(db, "products", current.productId, "approvedReviews", current.reviewId);
       const auditRef = doc(targetRef, "audit", eventId);
-      const [projectionSnapshot, auditSnapshot] = await Promise.all([
-        transaction.get(projectionRef), transaction.get(auditRef)
-      ]);
+      const auditSnapshot = await transaction.get(auditRef);
       if (auditSnapshot.exists()) throw new Error("A duplicate audit event was detected; no changes were made.");
 
       const updated = {
@@ -237,18 +289,8 @@ export async function moderateReview(reviewId, action, editInput = null, expecte
         updated.deletedAt = serverTimestamp();
         updated.deletedBy = uid;
       }
-      if (normalizedEdit) updated.searchTerms = wordsForSearch(normalizedEdit.customerName, current.productName, normalizedEdit.message);
+      if (normalizedEdit) updated.searchTerms = wordsForSearch(normalizedEdit.customerName, normalizedEdit.message);
 
-      const publicRecord = {
-        reviewId: current.reviewId,
-        productId: current.productId,
-        customerName: normalizedEdit?.customerName || current.customerName,
-        rating: normalizedEdit?.rating ?? current.rating,
-        message: normalizedEdit?.message || current.message,
-        verifiedPurchase: current.verifiedPurchase === true,
-        createdAt: current.createdAt,
-        updatedAt: serverTimestamp()
-      };
       const changedFields = action === "Edit"
         ? ["customerName", "rating", "message"].filter((field) => current[field] !== normalizedEdit[field])
         : action === "SoftDelete" ? ["deletedAt", "deletedBy"] : ["status"];
@@ -266,8 +308,18 @@ export async function moderateReview(reviewId, action, editInput = null, expecte
         revision: nextRevision,
         changedFields
       });
-      if (nextStatus === "Approved" && action !== "SoftDelete") transaction.set(projectionRef, publicRecord);
-      else if (projectionSnapshot.exists()) transaction.delete(projectionRef);
+      const publicRef = publicReviewRef(reviewId);
+      const publicStatus = action === "Approve" ? "Approved"
+        : action === "Reject" || action === "SoftDelete" ? "Hidden"
+          : current.status;
+      const publicDeleted = action === "SoftDelete" || current.deletedAt != null;
+      if (publicStatus === "Approved" && !publicDeleted) {
+        transaction.set(publicRef, publicReviewDocument(reviewId, {
+          ...(current || {}), ...(normalizedEdit || {})
+        }));
+      } else {
+        transaction.delete(publicRef);
+      }
       return { revision: nextRevision, status: nextStatus };
     });
   } catch (error) {

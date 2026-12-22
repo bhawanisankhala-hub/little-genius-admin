@@ -26,22 +26,15 @@ import { renderOrderDetails } from "./modules/orders/order-details.js";
 import { renderPayments, renderPaymentDetails } from "./modules/payments/payments.js";
 import { renderCustomers } from "./modules/customers/customers.js";
 import { renderCustomerDetails } from "./modules/customers/customer-details.js";
-import { renderProducts } from "./modules/products/products.js";
-import { renderAddProduct, renderEditProduct } from "./modules/products/add-product.js";
-import { renderProductDetails } from "./modules/products/product-details.js";
-import { renderCategories } from "./modules/categories/categories.js";
-import {
-  renderCouponDetails,
-  renderCouponForm,
-  renderCouponUsageHistory,
-  renderCoupons
-} from "./modules/coupons/coupons.js";
 import { renderAdminLayout } from "./layouts/admin-layout.js";
-import { renderReviews, renderReviewDetails } from "./modules/reviews/reviews.js";
 import { renderMessages, renderMessageDetails } from "./modules/messages/messages.js";
 import { renderReports } from "./modules/reports/reports.js";
+import { renderCategories } from "./modules/categories/categories.js";
+import { renderReviews, renderReviewDetails } from "./modules/reviews/reviews.js";
 import { renderAdminSettings } from "./modules/settings/settings.js";
 import { renderWebsiteSettings } from "./modules/website-settings/website-settings.js";
+import { renderProducts, renderProductDetails, renderProductForm } from "./modules/products/products.js";
+import { renderCouponDetails, renderCouponForm, renderCouponUsageHistory, renderCoupons } from "./modules/coupons/coupons.js";
 import {
   restoreAdminSession,
   revalidateAdminSession,
@@ -99,6 +92,12 @@ function setupAuthGuard() {
     }
 
     const isAuthenticated = getStateValue("isAuthenticated");
+
+    if (authCheck === true && getStateValue("adminProfile")?.dashboardOnly &&
+        to !== "/dashboard" && to !== "/login") {
+      queueMicrotask(() => navigate("/dashboard", { replace: true }));
+      return false;
+    }
 
     if (to === "/login" && isAuthenticated) {
       if (authCheck === true) {
@@ -192,76 +191,6 @@ function setupRoutes() {
     }
   });
 
-  registerRoute("/products", {
-    render: async () => {
-      setState({ currentPage: "/products" });
-      await renderAdminLayout(renderProducts);
-    }
-  });
-
-  registerRoute("/categories", {
-    render: async () => {
-      setState({ currentPage: "/categories" });
-      await renderAdminLayout(renderCategories);
-    }
-  });
-
-  registerRoute("/coupons", {
-    render: async () => {
-      setState({ currentPage: "/coupons" });
-      await renderAdminLayout(renderCoupons);
-    }
-  });
-
-  registerRoute("/coupons/new", {
-    render: async () => {
-      setState({ currentPage: "/coupons" });
-      await renderAdminLayout(() => renderCouponForm());
-    }
-  });
-
-  registerRoute("/coupons/:couponId/edit", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/coupons" });
-      await renderAdminLayout(() => renderCouponForm(params.couponId));
-    }
-  });
-
-  registerRoute("/coupons/:couponId/usages", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/coupons" });
-      await renderAdminLayout(() => renderCouponUsageHistory(params.couponId));
-    }
-  });
-
-  registerRoute("/coupons/:couponId", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/coupons" });
-      await renderAdminLayout(() => renderCouponDetails(params.couponId));
-    }
-  });
-
-  registerRoute("/products/new", {
-    render: async () => {
-      setState({ currentPage: "/products" });
-      await renderAdminLayout(renderAddProduct);
-    }
-  });
-
-  registerRoute("/products/:productId/edit", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/products" });
-      await renderAdminLayout(() => renderEditProduct(params.productId));
-    }
-  });
-
-  registerRoute("/products/:productId", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/products" });
-      await renderAdminLayout(() => renderProductDetails(params.productId));
-    }
-  });
-
   registerRoute("/orders/:orderId", {
     render: async ({ params }) => {
       setState({ currentPage: "/orders" });
@@ -288,18 +217,52 @@ function setupRoutes() {
     }
   });
 
+  registerRoute("/categories", {
+    render: async () => { setState({ currentPage: "/categories" }); await renderAdminLayout(renderCategories); }
+  });
+
+  registerRoute("/products", {
+    render: async () => { setState({ currentPage: "/products" }); await renderAdminLayout(renderProducts); }
+  });
+
+  registerRoute("/products/new", {
+    render: async () => { setState({ currentPage: "/products" }); await renderAdminLayout(() => renderProductForm()); }
+  });
+
+  registerRoute("/products/:productId/edit", {
+    render: async ({ params }) => { setState({ currentPage: "/products" }); await renderAdminLayout(() => renderProductForm(params.productId)); }
+  });
+
+  registerRoute("/products/:productId", {
+    render: async ({ params }) => { setState({ currentPage: "/products" }); await renderAdminLayout(() => renderProductDetails(params.productId)); }
+  });
+
+  registerRoute("/coupons", {
+    render: async () => { setState({ currentPage: "/coupons" }); await renderAdminLayout(renderCoupons); }
+  });
+
+  registerRoute("/coupons/new", {
+    render: async () => { setState({ currentPage: "/coupons" }); await renderAdminLayout(() => renderCouponForm()); }
+  });
+
+  registerRoute("/coupons/:couponId/edit", {
+    render: async ({ params }) => { setState({ currentPage: "/coupons" }); await renderAdminLayout(() => renderCouponForm(params.couponId)); }
+  });
+
+  registerRoute("/coupons/:couponId/usages", {
+    render: async ({ params }) => { setState({ currentPage: "/coupons" }); await renderAdminLayout(() => renderCouponUsageHistory(params.couponId)); }
+  });
+
+  registerRoute("/coupons/:couponId", {
+    render: async ({ params }) => { setState({ currentPage: "/coupons" }); await renderAdminLayout(() => renderCouponDetails(params.couponId)); }
+  });
+
   registerRoute("/reviews", {
-    render: async () => {
-      setState({ currentPage: "/reviews" });
-      await renderAdminLayout(renderReviews);
-    }
+    render: async () => { setState({ currentPage: "/reviews" }); await renderAdminLayout(renderReviews); }
   });
 
   registerRoute("/reviews/:reviewId", {
-    render: async ({ params }) => {
-      setState({ currentPage: "/reviews" });
-      await renderAdminLayout(() => renderReviewDetails(params.reviewId));
-    }
+    render: async ({ params }) => { setState({ currentPage: "/reviews" }); await renderAdminLayout(() => renderReviewDetails(params.reviewId)); }
   });
 
   registerRoute("/messages", {
@@ -363,16 +326,10 @@ async function initializeApp() {
     }
 
     await initializeRouter();
+    window.__lgMarkAppReady?.();
   } catch (error) {
     console.error("Application initialization failed:", error);
-
-    app.innerHTML = `
-      <main class="admin-content">
-        <h1>Something went wrong</h1>
-        <p>Unable to start Little Genius Admin Panel.</p>
-        <p>Please refresh the page and try again.</p>
-      </main>
-    `;
+    window.__lgShowStartupFailure?.(error?.message || "The application could not finish initializing.");
   }
 }
 

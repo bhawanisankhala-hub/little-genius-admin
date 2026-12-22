@@ -69,7 +69,6 @@ function formatPurchaseOrder(snapshot) {
   return {
     orderId: data.orderId || snapshot.id,
     customerId: data.customerId || null,
-    products: Array.isArray(data.products) ? data.products : [],
     subtotal: Number(data.subtotal || 0),
     discountAmount: Number(data.discountAmount || 0),
     totalAmount: Number(data.totalAmount || 0),
