@@ -12,10 +12,13 @@ async function firebase() {
 function apiBase() {
   const configured = window.__LG_ADMIN_API_URL__;
   const local = loopback(location.hostname);
+  const defaultHostedApi = location.hostname === "bhawanisankhala-hub.github.io"
+    ? "https://little-genius-delivery-production.bhawanisankhala346.workers.dev"
+    : location.origin;
   if (local && !configured) {
     throw new Error("Firebase Admin Worker is not configured. Set window.__LG_ADMIN_API_URL__ before loading the panel.");
   }
-  const url = new URL(configured || location.origin);
+  const url = new URL(configured || defaultHostedApi);
   const localWorker = local && url.origin === "http://127.0.0.1:8787";
   if (url.username || url.password || (!localWorker && url.protocol !== "https:")) {
     throw new Error("Admin API must use the configured secure Worker origin.");
