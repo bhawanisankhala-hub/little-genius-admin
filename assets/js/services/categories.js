@@ -97,7 +97,7 @@ export async function getCategorySummaryCounts(categories = null) {
 export async function deleteCategory(categoryId) {
   const id = categoryRef(categoryId).id;
   requireAdmin();
-  await apiAt(CATEGORIES_ADMIN_WORKER, `/admin/categories/${id}`, { method: "DELETE" });
+  await apiAt(CATEGORIES_ADMIN_WORKER, `/admin/categories/${id}`, { method: "DELETE", body: {} });
 }
 
 async function assertUniqueName(name, exceptId = null) {

@@ -76,6 +76,7 @@ test("category delete calls the existing Worker soft-delete endpoint", async () 
   assert.equal(calls[0][0], "https://little-genius-delivery-production.bhawanisankhala346.workers.dev");
   assert.equal(calls[0][1], "/admin/categories/cat-1");
   assert.equal(calls[0][2].method, "DELETE");
+  assert.equal(JSON.stringify(calls[0][2].body), "{}");
 });
 
 test("direct category deletion rejects a missing signed-in user", async () => {
@@ -136,6 +137,18 @@ test("assigned-product rejection shows a clear message and preserves the row", a
   const feedback = harness.page.querySelector("[data-category-action-feedback]");
   assert.equal(feedback.hidden, false);
   assert.match(feedback.textContent, /assigned products.*reassign/i);
+  assert.match(harness.body.innerHTML, /data-delete="cat-1"/);
+});
+
+test("Worker validation errors are shown in the category page", async () => {
+  const harness = loadModule({ deleteFailure: new Error("Invalid admin request.") });
+  await harness.render();
+  const button = { dataset: { delete: "cat-1" }, disabled: false };
+  await harness.body.onclick({ target: { closest: (selector) => selector === "[data-delete]" ? button : null } });
+  const feedback = harness.page.querySelector("[data-category-action-feedback]");
+  assert.equal(feedback.hidden, false);
+  assert.equal(feedback.textContent, "Invalid admin request.");
+  assert.equal(button.disabled, false);
   assert.match(harness.body.innerHTML, /data-delete="cat-1"/);
 });
 
