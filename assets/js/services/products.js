@@ -379,8 +379,7 @@ export async function updateProduct(productId, input, expectedUpdatedAt = null) 
       const ownership = await readSlugSnapshots(transaction, current.slug, fields.slug);
       if (current.slug) reads.push({ path: slugRef(current.slug).path, purpose: "verify current slug ownership" });
       if (fields.slug && fields.slug !== current.slug) reads.push({ path: slugRef(fields.slug).path, purpose: "check requested slug availability" });
-      const publicSnapshot = current.status === "Published" ? await transaction.get(publicRef(id)) : null;
-      if (current.status === "Published") reads.push({ path: publicRef(id).path, purpose: "verify current public projection before synchronized update" });
+      // Rebuild the public projection from the validated product even if it is missing.
       const [pdfSnapshot, categorySnapshot] = await Promise.all([
         transaction.get(pdf),
         current.status === "Published" ? transaction.get(doc(db, CATEGORIES, fields.categoryId)) : Promise.resolve(null)
@@ -395,7 +394,6 @@ export async function updateProduct(productId, input, expectedUpdatedAt = null) 
           error.fieldErrors = { categoryId: error.message };
           throw error;
         }
-        if (!publicSnapshot?.exists()) throw new Error("The public record is missing. Refresh before editing to avoid an inconsistent update.");
       }
 
       const updated = productDocument(fields, current.status, {
@@ -405,7 +403,7 @@ export async function updateProduct(productId, input, expectedUpdatedAt = null) 
         ...couponRestrictionMetadata(current)
       });
       writes.push({ path: target.path, operation: "update", purpose: "save canonical product fields while preserving status and creation metadata" });
-      if (current.status === "Published") writes.push({ path: publicRef(id).path, operation: "update", purpose: "synchronize published public projection atomically" });
+      if (current.status === "Published") writes.push({ path: publicRef(id).path, operation: "create-or-update", purpose: "synchronize published public projection atomically" });
       if (current.slug !== fields.slug) {
         if (fields.slug) writes.push({ path: slugRef(fields.slug).path, operation: "create", purpose: "claim new slug for this product" });
         if (current.slug) writes.push({ path: slugRef(current.slug).path, operation: "delete", purpose: "release previous slug" });
@@ -436,11 +434,9 @@ export async function hideProduct(productId) {
     if (!currentSnapshot.exists()) throw new Error("Product not found.");
     const current = currentSnapshot.data();
     const ownership = await readSlugSnapshots(transaction, current.slug, current.slug);
-    const published = current.status === "Published" ? await transaction.get(publicRef(id)) : null;
     validateSlugOwnership(id, current.slug, current.slug, ownership);
     if (current.status !== "Published") throw new Error("Only a Published product can be hidden.");
     if ((current.couponRestrictionCount || 0) > 0) throw new Error("Remove this product from active coupon restrictions before hiding it.");
-    if (!published?.exists()) throw new Error("The public record is missing. Refresh and try again.");
     transaction.update(target, { status: "Hidden", updatedAt: serverTimestamp(), updatedBy: actor });
     transaction.delete(publicRef(id));
   });
@@ -456,17 +452,12 @@ export async function deleteProduct(productId) {
     const current = currentSnapshot.data();
     if ((current.couponRestrictionCount || 0) > 0) throw new Error("Remove this product from coupon restrictions before deleting it.");
     const ownership = await readSlugSnapshots(transaction, current.slug, "");
-    const [publicSnapshot, privateSnapshot] = await Promise.all([
-      transaction.get(publicRef(id)),
-      transaction.get(privateRef(id))
-    ]);
+    const privateSnapshot = await transaction.get(privateRef(id));
     validateSlugOwnership(id, current.slug, "", ownership);
-    if (current.status === "Published" && !publicSnapshot.exists()) {
-      throw new Error("The Published product is missing its public record. Resolve the inconsistency before deleting.");
-    }
     transaction.delete(target);
     if (current.slug) transaction.delete(ownership.oldRef);
-    if (publicSnapshot.exists()) transaction.delete(publicRef(id));
+    // Missing public documents cannot be read under the Published-only rule.
+    transaction.delete(publicRef(id));
     if (privateSnapshot.exists()) transaction.delete(privateRef(id));
   });
 }

@@ -46,15 +46,15 @@ async function load(root, page, state) {
 }
 function openForm(page, state, category = null) {
   state.editingId = category?.categoryId || null;
-  const form = page.querySelector("[data-category-form]");
+  const form = page.querySelector("[data-form]");
   form.reset();
   form.elements.name.value = category?.name || "";
   form.elements.nameHi.value = category?.nameHi || "";
   form.elements.sortOrder.value = String(category?.sortOrder ?? 0);
   form.elements.status.value = category?.status || "Active";
   form.querySelector("[data-category-form-title]").textContent = category ? "Edit Category" : "Add Category";
-  form.querySelector("[data-category-save]").textContent = category ? "Save Changes" : "Add Category";
-  form.querySelector("[data-category-form-error]").hidden = true;
+  form.querySelector("[data-save]").textContent = category ? "Save Changes" : "Add Category";
+  form.querySelector("[data-form-error]").hidden = true;
   form.hidden = false;
   form.elements.name.focus();
 }
