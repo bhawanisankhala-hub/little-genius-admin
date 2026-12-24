@@ -85,7 +85,7 @@ export async function renderCategories() {
     if (!item) return;
     if (edit) { openForm(page, state, item); return; }
     if (remove) {
-      if (!window.confirm(`Delete “${item.name}”? This will soft-delete the category. Products assigned to it or coupon restrictions must be removed first.`)) return;
+      if (!window.confirm(`Delete “${item.name}”? Coupon restrictions using this category will be cleared automatically. Reassign products before deleting it.`)) return;
       remove.disabled = true;
       try {
         await deleteCategory(id);

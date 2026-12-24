@@ -114,6 +114,7 @@ test("Delete confirms with the category name, invokes service, notifies and relo
   const button = { dataset: { delete: "cat-1" }, disabled: false };
   await harness.body.onclick({ target: { closest: (selector) => selector === "[data-delete]" ? button : null } });
   assert.match(harness.events[0], /Shapes/);
+  assert.match(harness.events[0], /coupon restrictions.*cleared automatically.*reassign products/i);
   assert.equal(harness.calls.delete, 1);
   assert.equal(harness.calls.load, 2);
   assert.equal(harness.events[1][0], "success");
