@@ -7196,6 +7196,33 @@ button:disabled {
   font-size: 13px;
 }
 
+.category-action-feedback {
+  margin: 12px 0;
+  padding: 12px 15px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.category-action-feedback.is-pending {
+  color: var(--text-muted);
+  background: var(--bg-card);
+}
+
+.category-action-feedback.is-success {
+  color: var(--color-success, #18794e);
+  background: var(--color-success-soft, #e8f5ee);
+}
+
+.category-action-feedback.is-error {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.category-action-feedback[hidden] {
+  display: none;
+}
+
 .category-form-error[hidden],
 .categories-error[hidden] {
   display: none;

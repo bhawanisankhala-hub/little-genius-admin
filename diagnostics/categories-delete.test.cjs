@@ -60,7 +60,7 @@ function loadModule({ deleteFailure = null, confirm = true } = {}) {
     notify: { success: (...args) => events.push(["success", ...args]), error: (...args) => events.push(["error", ...args]) },
     createCategory: async () => {},
     deleteCategory: async () => { calls.delete++; if (deleteFailure) throw deleteFailure; },
-    getCategories: async () => { calls.load++; return [category]; },
+    getCategories: async () => { calls.load++; return calls.delete ? [] : [category]; },
     getCategorySummaryCounts: async (items) => ({ total: items.length, active: 1, inactive: 0 }),
     setCategoryStatus: async () => {}, updateCategory: async () => {},
     navigate() {}, Date, Intl, Number, String, Math
@@ -118,6 +118,10 @@ test("Delete confirms with the category name, invokes service, notifies and relo
   assert.equal(harness.calls.delete, 1);
   assert.equal(harness.calls.load, 2);
   assert.equal(harness.events[1][0], "success");
+  const feedback = harness.page.querySelector("[data-category-action-feedback]");
+  assert.equal(feedback.hidden, false);
+  assert.match(feedback.textContent, /Category “Shapes” deleted/);
+  assert.doesNotMatch(harness.body.innerHTML, /data-delete="cat-1"/);
 });
 
 test("assigned-product rejection shows a clear message and preserves the row", async () => {
@@ -129,6 +133,10 @@ test("assigned-product rejection shows a clear message and preserves the row", a
   assert.equal(button.disabled, false);
   const errorNotice = harness.events.find((event) => Array.isArray(event) && event[0] === "error");
   assert.match(errorNotice[2], /assigned products.*reassign/i);
+  const feedback = harness.page.querySelector("[data-category-action-feedback]");
+  assert.equal(feedback.hidden, false);
+  assert.match(feedback.textContent, /assigned products.*reassign/i);
+  assert.match(harness.body.innerHTML, /data-delete="cat-1"/);
 });
 
 test("cancelled confirmation makes no delete call", async () => {

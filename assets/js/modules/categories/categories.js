@@ -68,6 +68,7 @@ export async function renderCategories() {
     <form class="category-edit-form" data-form hidden><div class="category-form-heading"><div><h2 data-category-form-title>Add Category</h2><p>Enter names, status and display order.</p></div><button class="btn-secondary" type="button" data-close>Close</button></div><div class="category-form-grid"><label>English Name <span>Required</span><input name="name" maxlength="100" required autocomplete="off"></label><label>Hindi Name <span>Optional</span><input name="nameHi" maxlength="100" lang="hi" autocomplete="off"></label><label>Sort Order<input name="sortOrder" type="number" min="0" step="1" value="0" required></label><label>Status<select name="status"><option>Active</option><option>Inactive</option></select></label></div><div class="category-form-error" data-form-error role="alert" hidden><span></span></div><div class="category-form-actions"><button type="submit" class="btn-primary" data-save>Add Category</button></div></form>
     <section class="categories-toolbar" aria-label="Category filters"><label class="category-search">Search categories<input type="search" maxlength="100" placeholder="English or Hindi name" data-search></label><label>Status<select data-filter><option>All</option><option>Active</option><option>Inactive</option></select></label><label>Sort<select data-sort><option value="sortOrder:asc">Sort order · low to high</option><option value="sortOrder:desc">Sort order · high to low</option><option value="name:asc">Name · A to Z</option><option value="name:desc">Name · Z to A</option></select></label></section>
     <div class="categories-loading" data-categories-loading role="status">Loading categories…</div><div class="categories-error" data-categories-error role="alert" hidden><span></span><button class="btn-secondary" type="button" data-retry>Retry</button></div>
+    <div class="category-action-feedback" data-category-action-feedback role="status" aria-live="polite" hidden></div>
     <section class="orders-table-section categories-table-section" data-categories-table-wrap hidden><div class="orders-table-header"><div><h2>Category List</h2><p data-categories-result-count aria-live="polite">0 categories</p></div></div><div class="orders-table-wrapper categories-table-wrapper"><table class="orders-table categories-table"><thead><tr><th>Category</th><th>Hindi Name</th><th>Sort Order</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead><tbody data-categories-body></tbody></table></div><div class="orders-pagination"><span data-categories-page>Page 1 of 1</span><div class="orders-pagination-actions"><button class="btn-secondary" type="button" data-previous disabled>Previous</button><button class="btn-secondary" type="button" data-next disabled>Next</button></div></div></section></main>`;
   const page = root.querySelector(".categories-page"), form = page.querySelector("[data-form]");
   page.querySelector("[data-add]").onclick = () => openForm(page, state);
@@ -86,9 +87,19 @@ export async function renderCategories() {
     if (edit) { openForm(page, state, item); return; }
     if (remove) {
       if (!window.confirm(`Delete “${item.name}”? Coupon restrictions using this category will be cleared automatically. Reassign products before deleting it.`)) return;
+      const feedback = page.querySelector("[data-category-action-feedback]");
+      feedback.className = "category-action-feedback is-pending";
+      feedback.textContent = `Deleting category “${item.name}”…`;
+      feedback.hidden = false;
       remove.disabled = true;
       try {
         await deleteCategory(id);
+        state.categories = state.categories.filter((category) => category.categoryId !== id);
+        const counts = await getCategorySummaryCounts(state.categories);
+        for (const [key, value] of Object.entries(counts)) page.querySelector(`[data-category-count="${key}"]`).textContent = new Intl.NumberFormat("en-IN").format(value);
+        draw(root, page, state);
+        feedback.className = "category-action-feedback is-success";
+        feedback.textContent = `Category “${item.name}” deleted.`;
         notify.success("Category deleted", `“${item.name}” was deleted.`);
         await load(root, page, state);
       } catch (error) {
@@ -97,6 +108,9 @@ export async function renderCategories() {
           : error.message === "Remove coupon restrictions first."
             ? "This category is still used by coupon restrictions. Remove those restrictions before deleting it."
             : error.message || "Unable to delete category. Please try again.";
+        feedback.className = "category-action-feedback is-error";
+        feedback.textContent = message;
+        feedback.hidden = false;
         notify.error("Unable to delete category", message);
         remove.disabled = false;
       }
