@@ -1,4 +1,4 @@
-import { createCategory, getCategories, getCategorySummaryCounts, setCategoryStatus, updateCategory } from "../../services/categories.js";
+import { createCategory, deleteCategory, getCategories, getCategorySummaryCounts, setCategoryStatus, updateCategory } from "../../services/categories.js";
 import { notify } from "../../services/notifications.js";
 
 const PAGE_SIZE = 10;
@@ -18,7 +18,7 @@ function draw(root, page, state) {
   const matches = filtered(state), pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
   state.index = Math.min(state.index, pages - 1);
   const rows = matches.slice(state.index * PAGE_SIZE, (state.index + 1) * PAGE_SIZE);
-  page.querySelector("[data-categories-body]").innerHTML = rows.length ? rows.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.nameHi || "—")}</td><td>${Number.isInteger(item.sortOrder) ? item.sortOrder : "—"}</td><td><span class="order-status-badge ${item.status === "Active" ? "success" : "warning"}">${esc(item.status)}</span></td><td>${esc(formatDate(item.updatedAt))}</td><td><div class="category-row-actions"><button class="btn-secondary" data-edit="${esc(item.categoryId)}">Edit</button><button class="btn-secondary" data-status="${esc(item.categoryId)}">${item.status === "Active" ? "Deactivate" : "Activate"}</button></div></td></tr>`).join("") : '<tr><td class="orders-empty" colspan="6">No categories match these filters.</td></tr>';
+  page.querySelector("[data-categories-body]").innerHTML = rows.length ? rows.map((item) => `<tr><td><strong>${esc(item.name)}</strong></td><td>${esc(item.nameHi || "—")}</td><td>${Number.isInteger(item.sortOrder) ? item.sortOrder : "—"}</td><td><span class="order-status-badge ${item.status === "Active" ? "success" : "warning"}">${esc(item.status)}</span></td><td>${esc(formatDate(item.updatedAt))}</td><td><div class="category-row-actions"><button class="btn-secondary" data-edit="${esc(item.categoryId)}">Edit</button><button class="btn-secondary" data-status="${esc(item.categoryId)}">${item.status === "Active" ? "Deactivate" : "Activate"}</button><button class="btn-secondary danger-text" data-delete="${esc(item.categoryId)}">Delete</button></div></td></tr>`).join("") : '<tr><td class="orders-empty" colspan="6">No categories match these filters.</td></tr>';
   page.querySelector("[data-categories-page]").textContent = `Page ${state.index + 1} of ${pages}`;
   page.querySelector("[data-categories-result-count]").textContent = `${matches.length} categories`;
   page.querySelector("[data-previous]").disabled = state.index === 0;
@@ -30,7 +30,8 @@ async function load(root, page, state) {
   page.querySelector("[data-categories-error]").hidden = true;
   page.querySelector("[data-categories-table-wrap]").hidden = true;
   try {
-    const [categories, counts] = await Promise.all([getCategories(), getCategorySummaryCounts()]);
+    const categories = await getCategories();
+    const counts = await getCategorySummaryCounts(categories);
     if (id !== state.request || !root.contains(page)) return;
     state.categories = categories;
     for (const [key, value] of Object.entries(counts)) page.querySelector(`[data-category-count="${key}"]`).textContent = new Intl.NumberFormat("en-IN").format(value);
@@ -78,11 +79,29 @@ export async function renderCategories() {
   page.querySelector("[data-next]").onclick = () => { state.index++; draw(root, page, state); };
   page.querySelector("[data-retry]").onclick = () => load(root, page, state);
   page.querySelector("[data-categories-body]").onclick = async (e) => {
-    const edit = e.target.closest("[data-edit]"), toggle = e.target.closest("[data-status]");
-    const id = edit?.dataset.edit || toggle?.dataset.status;
+    const edit = e.target.closest("[data-edit]"), toggle = e.target.closest("[data-status]"), remove = e.target.closest("[data-delete]");
+    const id = edit?.dataset.edit || toggle?.dataset.status || remove?.dataset.delete;
     const item = state.categories.find((category) => category.categoryId === id);
     if (!item) return;
     if (edit) { openForm(page, state, item); return; }
+    if (remove) {
+      if (!window.confirm(`Delete “${item.name}”? This will soft-delete the category. Products assigned to it or coupon restrictions must be removed first.`)) return;
+      remove.disabled = true;
+      try {
+        await deleteCategory(id);
+        notify.success("Category deleted", `“${item.name}” was deleted.`);
+        await load(root, page, state);
+      } catch (error) {
+        const message = error.message === "Reassign products first."
+          ? "This category still has assigned products. Reassign those products before deleting it."
+          : error.message === "Remove coupon restrictions first."
+            ? "This category is still used by coupon restrictions. Remove those restrictions before deleting it."
+            : error.message || "Unable to delete category. Please try again.";
+        notify.error("Unable to delete category", message);
+        remove.disabled = false;
+      }
+      return;
+    }
     const status = item.status === "Active" ? "Inactive" : "Active";
     if (status === "Inactive" && !window.confirm(`Deactivate “${item.name}”?`)) return;
     toggle.disabled = true;

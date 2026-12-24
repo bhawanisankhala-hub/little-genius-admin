@@ -1,12 +1,14 @@
 import {
-  collection, deleteField, doc, documentId, getCountFromServer, getDoc, getDocs,
-  limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where
+  collection, deleteField, doc, documentId, getDoc, getDocs,
+  limit, orderBy, query, runTransaction, serverTimestamp, startAfter
 } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { auth, db } from "../core/firebase.js";
+import { apiAt } from "./worker-api.js";
 
 const CATEGORIES = "categories";
 const PUBLIC_CATEGORIES = "publicCategories";
 const CATEGORY_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const CATEGORIES_ADMIN_WORKER = "https://little-genius-delivery-production.bhawanisankhala346.workers.dev";
 
 function requireAdmin() {
   const uid = auth.currentUser?.uid;
@@ -74,20 +76,28 @@ export async function getCategories() {
       error.productPath = CATEGORIES;
       throw error;
     }
-    categories.push(...snapshot.docs.map((item) => ({ categoryId: item.id, ...item.data() })));
+    categories.push(...snapshot.docs
+      .map((item) => ({ categoryId: item.id, ...item.data() }))
+      .filter((item) => !item.deletedAt));
     if (snapshot.size < 400) return categories;
     cursor = snapshot.docs.at(-1);
   }
 }
 
-export async function getCategorySummaryCounts() {
-  const base = collection(db, CATEGORIES);
-  const [total, active, inactive] = await Promise.all([
-    getCountFromServer(base),
-    getCountFromServer(query(base, where("status", "==", "Active"))),
-    getCountFromServer(query(base, where("status", "==", "Inactive")))
-  ]);
-  return { total: total.data().count, active: active.data().count, inactive: inactive.data().count };
+export async function getCategorySummaryCounts(categories = null) {
+  const records = Array.isArray(categories) ? categories : await getCategories();
+  return {
+    total: records.length,
+    active: records.filter((item) => item.status === "Active").length,
+    inactive: records.filter((item) => item.status === "Inactive").length
+  };
+}
+
+/** Soft-delete an unreferenced category through the existing admin Worker. */
+export async function deleteCategory(categoryId) {
+  const id = categoryRef(categoryId).id;
+  requireAdmin();
+  await apiAt(CATEGORIES_ADMIN_WORKER, `/admin/categories/${id}`, { method: "DELETE" });
 }
 
 async function assertUniqueName(name, exceptId = null) {
